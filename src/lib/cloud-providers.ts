@@ -284,6 +284,26 @@ async function runDesktopAuthCodeFlow(id: ProviderId, clientId: string): Promise
 // PKCE details are saved first; when the provider redirects back, the
 // /oauth-callback route finishes the exchange (completeAndroidSignIn).
 const ANDROID_PENDING_KEY = "ym_oauth_pending";
+const ANDROID_TRACE_KEY = "ym_oauth_trace";
+
+/** Record a sign-in step so the Settings screen can show where it stopped. */
+export function traceAndroidSignIn(step: string): void {
+  try {
+    const prev = JSON.parse(localStorage.getItem(ANDROID_TRACE_KEY) ?? "[]") as string[];
+    const line = `${new Date().toLocaleTimeString()} ${step}`;
+    localStorage.setItem(ANDROID_TRACE_KEY, JSON.stringify([...prev, line].slice(-8)));
+  } catch {
+    // Trace is for diagnosis only.
+  }
+}
+
+export function readAndroidSignInTrace(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(ANDROID_TRACE_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+}
 
 interface PendingAndroidSignIn {
   id: ProviderId;
@@ -308,6 +328,7 @@ async function startAndroidRedirectFlow(id: ProviderId, clientId: string): Promi
   const challenge = await sha256(verifier);
   const state = randomString(24);
   savePendingAndroid({ id, state, verifier, clientId });
+  traceAndroidSignIn(`opening ${id} sign-in page`);
   window.location.href = buildAuthUrl(id, clientId, state, challenge);
   // The page is leaving for the provider; this promise is never resolved here.
   return new Promise<never>(() => {});

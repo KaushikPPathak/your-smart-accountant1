@@ -33,6 +33,8 @@ import {
   type ProviderId,
 } from "@/lib/cloud-providers";
 import { CloudProviderSetupDialog } from "./CloudProviderSetupDialog";
+import { readAndroidSignInTrace } from "@/lib/android-oauth-return";
+import { isAndroidTauri } from "@/lib/native-bridge";
 import {
   connectOneDrive,
   disconnectOneDrive,
@@ -296,6 +298,14 @@ export function CloudBackupCard() {
             OAuth redirect URI to register with each provider:{" "}
             <code>{getRedirectUri() || "/oauth-callback"}</code>
           </div>
+          {isAndroidTauri() && readAndroidSignInTrace().length > 0 && (
+            <div className="rounded border bg-muted/30 p-2 font-mono text-[10px] text-muted-foreground">
+              <div className="mb-1 font-sans">Last sign-in steps (for support):</div>
+              {readAndroidSignInTrace().map((line, i) => (
+                <div key={i}>{line}</div>
+              ))}
+            </div>
+          )}
         </div>
       </CardContent>
       <BackupInspectDialog

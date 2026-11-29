@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { getRouter } from "./router";
+import { finishAndroidReturnIfAny } from "./lib/android-oauth-return";
 import { setupAppShellCache } from "./lib/pwa-registration";
 import { checkSchemaVersionOnBoot } from "./lib/offline/schema-version";
 import "./styles.css";
@@ -26,7 +27,10 @@ if (typeof navigator !== "undefined" && navigator.storage?.persist) {
 
 setupAppShellCache();
 
-const router = getRouter();
-const container = document.getElementById("root");
-if (!container) throw new Error("Root container #root not found");
-createRoot(container).render(<RouterProvider router={router} />);
+// A cloud provider sent the user back on Android: finish the sign-in first.
+void finishAndroidReturnIfAny().finally(() => {
+  const router = getRouter();
+  const container = document.getElementById("root");
+  if (!container) throw new Error("Root container #root not found");
+  createRoot(container).render(<RouterProvider router={router} />);
+});
