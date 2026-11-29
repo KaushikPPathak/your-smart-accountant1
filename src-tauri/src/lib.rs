@@ -296,8 +296,9 @@ pub fn run() {
                     if !is_redirect {
                         return true;
                     }
+                    // The app uses hash routing, so the route lives after '#'.
                     let target = format!(
-                        "http://tauri.localhost/oauth-callback?{}",
+                        "http://tauri.localhost/#/oauth-callback?{}",
                         nav_url.query().unwrap_or("")
                     );
                     let h = handle.clone();

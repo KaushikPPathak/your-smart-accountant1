@@ -19,7 +19,9 @@ function OAuthCallback() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    // Hash routing: the provider's query sits after "#/oauth-callback?".
+    const hashQuery = window.location.hash.split("?")[1] ?? "";
+    const params = new URLSearchParams(window.location.search || hashQuery);
     const isPopup = Boolean(window.opener);
 
     if (!isPopup) {
@@ -33,11 +35,10 @@ function OAuthCallback() {
       return () => { cancelled = true; };
     }
 
-    const url = new URL(window.location.href);
-    const code = url.searchParams.get("code") ?? undefined;
-    const state = url.searchParams.get("state") ?? undefined;
-    const err = url.searchParams.get("error") ?? undefined;
-    const error_description = url.searchParams.get("error_description") ?? undefined;
+    const code = params.get("code") ?? undefined;
+    const state = params.get("state") ?? undefined;
+    const err = params.get("error") ?? undefined;
+    const error_description = params.get("error_description") ?? undefined;
     // state is "<provider>:<random>"
     const provider = (state?.split(":")[0] ?? "") as "gdrive" | "onedrive" | "dropbox";
 
