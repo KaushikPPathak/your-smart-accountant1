@@ -1,47 +1,70 @@
-// Sync settings: connect OneDrive, turn sync on for the open company, and pair
-// a phone. Books stay on this PC; only encrypted files go to the user's folder.
+// Sync settings: choose the cloud (OneDrive, Dropbox or Google Drive), turn
+// sync on for the open company, sync now, and pair a phone. Books stay on this
+// PC; only encrypted files go to the user's cloud folder.
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import QRCode from "qrcode";
-import { Cloud, LogOut, Loader2, Smartphone, ShieldCheck } from "lucide-react";
+import { Cloud, Loader2, Smartphone, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCompany } from "@/lib/company-context";
-import {
-  connectOneDrive,
-  disconnectOneDrive,
-  ensureOneDriveClientId,
-  isOneDriveSignedIn,
-} from "@/lib/sync/onedrive-session";
+import { connectProvider, isConnected } from "@/lib/cloud-providers";
+import { connectOneDrive, ensureOneDriveClientId, isOneDriveSignedIn } from "@/lib/sync/onedrive-session";
 import { defaultKeychainKeyStore } from "@/lib/sync/keychain-store";
 import {
+  SYNC_PROVIDERS,
+  SYNC_PROVIDER_LABEL,
+  getSyncProvider,
   isSyncOn,
-  oneDriveSyncFolder,
   setSyncOn,
+  setSyncProvider,
   startPhonePairing,
+  syncFolderFor,
   syncNowPc,
   turnOnSync,
+  type SyncProvider,
 } from "@/lib/sync/sync-setup";
 import { PAIRING_TTL_MS, type PairingOffer } from "@/lib/sync/pairing";
 
 type Pairing = PairingOffer & { qr: string };
 
+function isProviderConnected(p: SyncProvider): boolean {
+  return p === "onedrive" ? isOneDriveSignedIn() : isConnected(p);
+}
+
 export function SyncOneDriveCard() {
   const { activeCompanyId } = useCompany();
-  const [connected, setConnected] = useState(false);
+  const [provider, setProviderState] = useState<SyncProvider>("onedrive");
+  const [connected, setConnected] = useState<Record<SyncProvider, boolean>>({
+    onedrive: false,
+    dropbox: false,
+    gdrive: false,
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [syncOn, setSyncOnState] = useState(false);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [now, setNow] = useState(Date.now());
 
+  const refreshConnected = () =>
+    setConnected({
+      onedrive: isProviderConnected("onedrive"),
+      dropbox: isProviderConnected("dropbox"),
+      gdrive: isProviderConnected("gdrive"),
+    });
+
   useEffect(() => {
-    setConnected(isOneDriveSignedIn());
+    refreshConnected();
   }, []);
 
-  // Sync on/off is remembered per company, so it survives a restart.
+  // Per company: sync on/off and the chosen cloud survive a restart.
   useEffect(() => {
-    setSyncOnState(activeCompanyId ? isSyncOn(activeCompanyId) : false);
+    if (!activeCompanyId) {
+      setSyncOnState(false);
+      return;
+    }
+    setSyncOnState(isSyncOn(activeCompanyId));
+    setProviderState(getSyncProvider(activeCompanyId));
   }, [activeCompanyId]);
 
   // Count down the pairing offer.
@@ -53,28 +76,34 @@ export function SyncOneDriveCard() {
 
   const expired = pairing ? now > pairing.expiresAt : false;
   const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
+  const chosenConnected = connected[provider];
 
-  const onConnect = async () => {
-    setBusy("connect");
+  const onConnect = async (p: SyncProvider) => {
+    setBusy(`connect-${p}`);
     try {
-      const store = await defaultKeychainKeyStore();
-      await connectOneDrive(store);
-      setConnected(isOneDriveSignedIn());
-      toast.success("OneDrive connected");
+      if (p === "onedrive") {
+        const store = await defaultKeychainKeyStore();
+        await connectOneDrive(store);
+      } else {
+        await connectProvider(p);
+      }
+      refreshConnected();
+      toast.success(`${SYNC_PROVIDER_LABEL[p]} connected`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not connect OneDrive");
+      toast.error(e instanceof Error ? e.message : `Could not connect ${SYNC_PROVIDER_LABEL[p]}`);
     } finally {
       setBusy(null);
     }
   };
 
-  const onDisconnect = () => {
-    disconnectOneDrive();
-    setConnected(false);
-    if (activeCompanyId) setSyncOn(activeCompanyId, false);
-    setSyncOnState(false);
-    setPairing(null);
-    toast.success("OneDrive disconnected");
+  const onChoose = (p: SyncProvider) => {
+    if (!activeCompanyId) return;
+    try {
+      setSyncProvider(activeCompanyId, p);
+      setProviderState(p);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not change the cloud");
+    }
   };
 
   const onTurnOn = async () => {
@@ -83,10 +112,14 @@ export function SyncOneDriveCard() {
     try {
       ensureOneDriveClientId();
       const store = await defaultKeychainKeyStore();
-      const res = await turnOnSync(oneDriveSyncFolder(store), store, activeCompanyId);
+      const res = await turnOnSync(syncFolderFor(provider, store), store, activeCompanyId);
       setSyncOn(activeCompanyId, true);
       setSyncOnState(true);
-      toast.success(res.recoveryCreated ? "Sync is on. Recovery copy saved to OneDrive." : "Sync is on.");
+      toast.success(
+        res.recoveryCreated
+          ? `Sync is on. Recovery copy saved to ${SYNC_PROVIDER_LABEL[provider]}.`
+          : "Sync is on.",
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not turn on sync");
     } finally {
@@ -103,7 +136,7 @@ export function SyncOneDriveCard() {
       toast.success(
         res.entriesSent === 0
           ? "Nothing new to send."
-          : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to OneDrive.`,
+          : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to ${SYNC_PROVIDER_LABEL[provider]}.`,
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Sync failed");
@@ -132,51 +165,84 @@ export function SyncOneDriveCard() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Cloud className="h-5 w-5" /> Sync with OneDrive
+          <Cloud className="h-5 w-5" /> Sync with your cloud
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         <p>
-          Your books stay on this computer. Sync sends only encrypted files to your own OneDrive
-          folder, which the app alone can read.
+          Your books stay on this computer. Sync sends only encrypted files to your own cloud folder,
+          which the app alone can read.
         </p>
 
-        {!connected ? (
-          <Button onClick={onConnect} disabled={busy !== null}>
-            {busy === "connect" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Connect OneDrive
-          </Button>
+        <div className="space-y-2">
+          <div className="font-medium">Cloud for sync</div>
+          {SYNC_PROVIDERS.map((p) => {
+            const isChosen = provider === p;
+            return (
+              <div key={p} className="flex items-center justify-between gap-2 rounded border px-3 py-2">
+                <div className="flex items-center gap-2">
+                  {isChosen && <CheckCircle2 className="h-4 w-4 text-primary" />}
+                  <span>{SYNC_PROVIDER_LABEL[p]}</span>
+                  <span className="text-muted-foreground">{connected[p] ? "connected" : "not connected"}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {!connected[p] && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onConnect(p)}
+                      disabled={busy !== null}
+                    >
+                      {busy === `connect-${p}` && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Connect
+                    </Button>
+                  )}
+                  {connected[p] && !syncOn && (
+                    <Button
+                      variant={isChosen ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => onChoose(p)}
+                      disabled={busy !== null || isChosen}
+                    >
+                      {isChosen ? "Selected" : "Use this"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {syncOn && (
+            <p className="text-xs text-muted-foreground">
+              Sync is on, so the cloud cannot be changed for this company.
+            </p>
+          )}
+        </div>
+
+        {!syncOn ? (
+          <div className="space-y-2">
+            {!chosenConnected && (
+              <p className="text-muted-foreground">
+                Connect {SYNC_PROVIDER_LABEL[provider]} above before turning on sync.
+              </p>
+            )}
+            <Button onClick={onTurnOn} disabled={busy !== null || !activeCompanyId || !chosenConnected}>
+              {busy === "on" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              <ShieldCheck className="mr-2 h-4 w-4" /> Turn on sync for this company
+            </Button>
+          </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
-            <span className="text-muted-foreground">OneDrive connected</span>
-            <Button variant="outline" size="sm" onClick={onDisconnect}>
-              <LogOut className="mr-2 h-4 w-4" /> Disconnect
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <ShieldCheck className="h-4 w-4" /> Sync is on, using {SYNC_PROVIDER_LABEL[provider]}
+            </p>
+            <Button size="sm" onClick={onSyncNow} disabled={busy !== null}>
+              {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Sync now
             </Button>
           </div>
         )}
 
-        {connected && (
-          <div className="space-y-2">
-            {!syncOn ? (
-              <Button onClick={onTurnOn} disabled={busy !== null || !activeCompanyId}>
-                {busy === "on" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                <ShieldCheck className="mr-2 h-4 w-4" /> Turn on sync for this company
-              </Button>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <p className="flex items-center gap-2 text-muted-foreground">
-                  <ShieldCheck className="h-4 w-4" /> Sync is on for this company
-                </p>
-                <Button size="sm" onClick={onSyncNow} disabled={busy !== null}>
-                  {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Sync now
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {connected && syncOn && (
+        {syncOn && (
           <div className="space-y-3 border-t pt-3">
             {!pairing || expired ? (
               <Button variant="outline" onClick={onPair} disabled={busy !== null}>

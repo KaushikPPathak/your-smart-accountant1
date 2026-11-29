@@ -23,7 +23,7 @@ export function isTempName(name: string): boolean {
   return name.endsWith(TEMP_SUFFIX);
 }
 
-function assertSafeName(name: string): void {
+export function assertSafeName(name: string): void {
   if (!name || name.includes("/") || name.includes("\\") || name.includes("..") || name.length > 200) {
     throw new Error("Unsafe file name");
   }

@@ -7,6 +7,8 @@ import type { KeyStore } from "@/lib/sync/sync-crypto";
 import { getOrCreateCompanyKey } from "@/lib/sync/sync-crypto";
 import { oneDriveTokenProvider } from "@/lib/sync/onedrive-session";
 import { appFetch } from "@/lib/http-client";
+import { createDropboxFolder, createGoogleDriveFolder } from "@/lib/sync/dropbox-google-folders";
+import { getFreshAccessToken } from "@/lib/cloud-providers";
 import { dexieBookReader } from "@/lib/sync/dexie-book-reader";
 import { loadPublishState, publishChanges, type PublishResult } from "@/lib/sync/pc-publisher";
 
@@ -83,7 +85,7 @@ export function setSyncOn(companyId: string, on: boolean): void {
  */
 export async function syncNowPc(store: KeyStore, companyId: string): Promise<PublishResult> {
   if (!isSyncOn(companyId)) throw new Error("Turn on sync for this company first.");
-  const folder = oneDriveSyncFolder(store);
+  const folder = syncFolderFor(getSyncProvider(companyId), store);
   const key = await getOrCreateCompanyKey(store, companyId);
   return publishChanges({
     folder,
@@ -93,4 +95,44 @@ export async function syncNowPc(store: KeyStore, companyId: string): Promise<Pub
     reader: dexieBookReader,
     state: loadPublishState(companyId),
   });
+}
+
+// ---------- Which cloud holds the sync files ----------
+
+export type SyncProvider = "onedrive" | "dropbox" | "gdrive";
+export const SYNC_PROVIDERS: SyncProvider[] = ["onedrive", "dropbox", "gdrive"];
+export const SYNC_PROVIDER_LABEL: Record<SyncProvider, string> = {
+  onedrive: "OneDrive",
+  dropbox: "Dropbox",
+  gdrive: "Google Drive",
+};
+
+const providerKey = (companyId: string) => `ym_sync_provider:${companyId}`;
+
+/** The cloud used for this company's sync. Defaults to OneDrive. */
+export function getSyncProvider(companyId: string): SyncProvider {
+  try {
+    const v = localStorage.getItem(providerKey(companyId));
+    if (v === "onedrive" || v === "dropbox" || v === "gdrive") return v;
+  } catch {
+    // fall through
+  }
+  return "onedrive";
+}
+
+/** Choose the cloud for a company. Locked once sync is on, so the data never splits. */
+export function setSyncProvider(companyId: string, p: SyncProvider): void {
+  if (isSyncOn(companyId)) throw new Error("Sync is already on. Its cloud cannot be changed.");
+  try {
+    localStorage.setItem(providerKey(companyId), p);
+  } catch {
+    // ignore
+  }
+}
+
+/** The sync folder for a given cloud. Tokens come from the provider's own storage. */
+export function syncFolderFor(p: SyncProvider, store: KeyStore): CloudFolder {
+  if (p === "onedrive") return oneDriveSyncFolder(store);
+  if (p === "dropbox") return createDropboxFolder(() => getFreshAccessToken("dropbox"), appFetch);
+  return createGoogleDriveFolder(() => getFreshAccessToken("gdrive"), appFetch);
 }
