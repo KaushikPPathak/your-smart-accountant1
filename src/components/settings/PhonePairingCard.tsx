@@ -12,6 +12,7 @@ import { isAndroidRuntime } from "@/lib/native-bridge";
 import { acceptPairingOffer } from "@/lib/sync/pairing";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { ensurePhoneCompany } from "@/lib/sync/phone-company";
+import { useCompany } from "@/lib/company-context";
 import { isConnected } from "@/lib/cloud-providers";
 import { SYNC_PROVIDER_LABEL, setSyncProvider } from "@/lib/sync/sync-setup";
 
@@ -59,6 +60,7 @@ export function pairedCompanyIds(): string[] {
 type Step = "idle" | "scanned";
 
 export function PhonePairingCard() {
+  const { refresh: refreshCompanies, setActiveCompanyId } = useCompany();
   const [step, setStep] = useState<Step>("idle");
   const [qrText, setQrText] = useState<string | null>(null);
   const [pin, setPin] = useState("");
@@ -100,6 +102,10 @@ export function PhonePairingCard() {
       if (companyName) rememberPairedName(companyId, companyName);
       // Create the company here with the PC's ID, so the books have a company to open in.
       await ensurePhoneCompany(companyId, companyName ?? "Company");
+      // Reload the company list now and open the paired company, so the
+      // user does not need to restart the app.
+      await refreshCompanies();
+      setActiveCompanyId(companyId);
       setPaired(pairedCompanyIds());
       setStep("idle");
       setQrText(null);
