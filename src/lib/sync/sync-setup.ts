@@ -10,7 +10,7 @@ import { appFetch } from "@/lib/http-client";
 import { createDropboxFolder, createGoogleDriveFolder } from "@/lib/sync/dropbox-google-folders";
 import { getFreshAccessToken } from "@/lib/cloud-providers";
 import { dexieBookReader } from "@/lib/sync/dexie-book-reader";
-import { loadPublishState, publishChanges, type PublishResult } from "@/lib/sync/pc-publisher";
+import { loadPublishState, publishChanges, savePublishState, type PublishResult } from "@/lib/sync/pc-publisher";
 
 const DEVICE_KEY = "ym_sync_device_id";
 
@@ -135,4 +135,16 @@ export function syncFolderFor(p: SyncProvider, store: KeyStore): CloudFolder {
   if (p === "onedrive") return oneDriveSyncFolder(store);
   if (p === "dropbox") return createDropboxFolder(() => getFreshAccessToken("dropbox"), appFetch);
   return createGoogleDriveFolder(() => getFreshAccessToken("gdrive"), appFetch);
+}
+
+/**
+ * Turn sync off for a company so its cloud can be changed. Nothing is deleted
+ * from the old cloud. The next sync on the new cloud sends the full set of
+ * records again, because the previous send record is cleared. The phone must
+ * sign in to the new cloud and pair again.
+ */
+export function turnOffSync(companyId: string): void {
+  setSyncOn(companyId, false);
+  const prev = loadPublishState(companyId);
+  savePublishState(companyId, { batch: prev.batch, digests: {} });
 }

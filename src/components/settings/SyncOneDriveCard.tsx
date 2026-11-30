@@ -22,6 +22,7 @@ import {
   startPhonePairing,
   syncFolderFor,
   syncNowPc,
+  turnOffSync,
   turnOnSync,
   type SyncProvider,
 } from "@/lib/sync/sync-setup";
@@ -127,6 +128,21 @@ export function SyncOneDriveCard() {
     }
   };
 
+  const onTurnOff = () => {
+    if (!activeCompanyId) return;
+    if (
+      !window.confirm(
+        "Turn off sync for this company? Files already in your cloud are kept. Sync will send everything again to the cloud you choose next, and the phone must pair again.",
+      )
+    ) {
+      return;
+    }
+    turnOffSync(activeCompanyId);
+    setSyncOnState(false);
+    setPairing(null);
+    toast.success("Sync is off. You can now choose a cloud.");
+  };
+
   const onSyncNow = async () => {
     if (!activeCompanyId) return;
     setBusy("now");
@@ -213,7 +229,7 @@ export function SyncOneDriveCard() {
           })}
           {syncOn && (
             <p className="text-xs text-muted-foreground">
-              Sync is on, so the cloud cannot be changed for this company.
+              Sync is on, so the cloud is locked. Turn sync off below to choose a different one.
             </p>
           )}
         </div>
@@ -235,10 +251,15 @@ export function SyncOneDriveCard() {
             <p className="flex items-center gap-2 text-muted-foreground">
               <ShieldCheck className="h-4 w-4" /> Sync is on, using {SYNC_PROVIDER_LABEL[provider]}
             </p>
-            <Button size="sm" onClick={onSyncNow} disabled={busy !== null}>
-              {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Sync now
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={onTurnOff} disabled={busy !== null}>
+                Turn off sync
+              </Button>
+              <Button size="sm" onClick={onSyncNow} disabled={busy !== null}>
+                {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Sync now
+              </Button>
+            </div>
           </div>
         )}
 
