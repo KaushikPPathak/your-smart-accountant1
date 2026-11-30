@@ -5,6 +5,8 @@
 
 import { completeAndroidSignIn, traceAndroidSignIn, readAndroidSignInTrace } from "@/lib/cloud-providers";
 import { isAndroidTauri } from "@/lib/native-bridge";
+import { appKeyStore } from "@/lib/sync/app-key-store";
+import { vaultFromPlain } from "@/lib/sync/onedrive-session";
 
 export { traceAndroidSignIn, readAndroidSignInTrace };
 
@@ -18,6 +20,8 @@ export async function finishAndroidReturnIfAny(): Promise<void> {
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
   try {
     const id = await completeAndroidSignIn(params);
+    // Sync checks the encrypted vault, so OneDrive must also be vaulted here.
+    if (id === "onedrive") await vaultFromPlain(await appKeyStore());
     traceAndroidSignIn(`connected ${id}`);
   } catch (e) {
     traceAndroidSignIn(`failed: ${e instanceof Error ? e.message : String(e)}`);

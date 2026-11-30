@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { acceptPairingOffer } from "@/lib/sync/pairing";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
+import { SYNC_PROVIDER_LABEL, setSyncProvider } from "@/lib/sync/sync-setup";
 
 const PAIRED_KEY = "ym_sync_paired_companies";
 
@@ -69,14 +70,15 @@ export function PhonePairingCard() {
     if (!qrText) return;
     setBusy(true);
     try {
-      const { companyId, companyKey } = await acceptPairingOffer({ qrText, pin });
+      const { companyId, companyKey, provider } = await acceptPairingOffer({ qrText, pin });
       await (await phoneKeyStore()).set(companyId, companyKey);
       rememberPaired(companyId);
+      setSyncProvider(companyId, provider);
       setPaired(pairedCompanyIds());
       setStep("idle");
       setQrText(null);
       setPin("");
-      toast.success("This phone is paired. Connect OneDrive to start syncing.");
+      toast.success(`This phone is paired. Connect ${SYNC_PROVIDER_LABEL[provider]} to start syncing.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Pairing failed");
     } finally {

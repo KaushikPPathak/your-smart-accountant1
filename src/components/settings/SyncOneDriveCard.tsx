@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCompany } from "@/lib/company-context";
 import { connectProvider, isConnected } from "@/lib/cloud-providers";
+import { isAndroidTauri } from "@/lib/native-bridge";
 import { connectOneDrive, ensureOneDriveClientId, isOneDriveSignedIn } from "@/lib/sync/onedrive-session";
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import {
@@ -176,6 +177,42 @@ export function SyncOneDriveCard() {
       setBusy(null);
     }
   };
+
+  // On the phone the books are paired from the PC, so only the cloud matters here.
+  if (isAndroidTauri()) {
+    const paired = activeCompanyId ? getSyncProvider(activeCompanyId) : provider;
+    const isPairedConnected = connected[paired];
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Cloud className="h-5 w-5" /> Sync with your cloud
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>
+            This phone syncs with <strong>{SYNC_PROVIDER_LABEL[paired]}</strong>, the cloud your PC uses for this
+            company. Sign in to the same {SYNC_PROVIDER_LABEL[paired]} account as the PC.
+          </p>
+          <div className="flex items-center justify-between gap-2 rounded border px-3 py-2">
+            <span>
+              {SYNC_PROVIDER_LABEL[paired]}{" "}
+              <span className="text-muted-foreground">{isPairedConnected ? "connected" : "not connected"}</span>
+            </span>
+            {!isPairedConnected && (
+              <Button variant="outline" size="sm" onClick={() => onConnect(paired)} disabled={busy !== null}>
+                {busy === `connect-${paired}` && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Connect
+              </Button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Phone sync screens are not finished yet, so this phone does not send or receive books yet.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>

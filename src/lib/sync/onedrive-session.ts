@@ -34,7 +34,7 @@ export function isOneDriveSignedIn(): boolean {
 }
 
 /** Move the plain token written by cloud-providers into the encrypted vault. */
-async function vaultFromPlain(store: KeyStore): Promise<void> {
+export async function vaultFromPlain(store: KeyStore): Promise<void> {
   const plain = loadToken("onedrive");
   if (!plain) return;
   await saveVaultedToken(store, plain as VaultToken);
