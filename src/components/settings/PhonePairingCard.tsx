@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { acceptPairingOffer } from "@/lib/sync/pairing";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
+import { ensurePhoneCompany } from "@/lib/sync/phone-company";
+import { isConnected } from "@/lib/cloud-providers";
 import { SYNC_PROVIDER_LABEL, setSyncProvider } from "@/lib/sync/sync-setup";
 
 const PAIRED_KEY = "ym_sync_paired_companies";
@@ -96,11 +98,18 @@ export function PhonePairingCard() {
       rememberPaired(companyId);
       setSyncProvider(companyId, provider);
       if (companyName) rememberPairedName(companyId, companyName);
+      // Create the company here with the PC's ID, so the books have a company to open in.
+      await ensurePhoneCompany(companyId, companyName ?? "Company");
       setPaired(pairedCompanyIds());
       setStep("idle");
       setQrText(null);
       setPin("");
-      toast.success(`This phone is paired. Connect ${SYNC_PROVIDER_LABEL[provider]} to start syncing.`);
+      const cloudReady = isConnected(provider);
+      toast.success(
+        cloudReady
+          ? `Paired. ${SYNC_PROVIDER_LABEL[provider]} is connected, so the company is ready to sync.`
+          : `Paired. Connect ${SYNC_PROVIDER_LABEL[provider]} to start syncing.`,
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Pairing failed");
     } finally {
