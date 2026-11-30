@@ -50,6 +50,7 @@ export async function startPhonePairing(
   store: KeyStore,
   companyId: string,
   now?: number,
+  companyName?: string,
 ): Promise<PairingOffer & { pcDeviceId: string }> {
   const companyKey = await getOrCreateCompanyKey(store, companyId);
   const pcDeviceId = getOrCreateDeviceId();
@@ -59,6 +60,7 @@ export async function startPhonePairing(
     pcDeviceId,
     now,
     provider: getSyncProvider(companyId),
+    companyName,
   });
   return { ...offer, pcDeviceId };
 }

@@ -25,6 +25,27 @@ function rememberPaired(companyId: string): void {
   }
 }
 
+const PAIRED_NAMES_KEY = "ym_sync_paired_names";
+
+/** Company names from pairing codes, keyed by company id, for display. */
+export function rememberPairedName(companyId: string, name: string): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(PAIRED_NAMES_KEY) ?? "{}") as Record<string, string>;
+    map[companyId] = name;
+    localStorage.setItem(PAIRED_NAMES_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function pairedCompanyNames(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(PAIRED_NAMES_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 export function pairedCompanyIds(): string[] {
   try {
     return JSON.parse(localStorage.getItem(PAIRED_KEY) ?? "[]") as string[];
@@ -70,10 +91,11 @@ export function PhonePairingCard() {
     if (!qrText) return;
     setBusy(true);
     try {
-      const { companyId, companyKey, provider } = await acceptPairingOffer({ qrText, pin });
+      const { companyId, companyKey, provider, companyName } = await acceptPairingOffer({ qrText, pin });
       await (await phoneKeyStore()).set(companyId, companyKey);
       rememberPaired(companyId);
       setSyncProvider(companyId, provider);
+      if (companyName) rememberPairedName(companyId, companyName);
       setPaired(pairedCompanyIds());
       setStep("idle");
       setQrText(null);

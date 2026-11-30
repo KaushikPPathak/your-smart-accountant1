@@ -42,6 +42,8 @@ interface QrPayload {
   v: 1;
   /** The cloud the PC syncs with. Missing in codes from older versions: OneDrive. */
   provider?: PairedCloud;
+  /** Shown on the phone so the user can find the same company there. */
+  companyName?: string;
   companyId: string;
   pcDeviceId: string;
   expiresAt: number;
@@ -86,6 +88,7 @@ function aadFor(companyId: string, pcDeviceId: string, expiresAt: number): Uint8
 /** PC side: create the offer to show on screen. */
 export async function createPairingOffer(args: {
   provider?: PairedCloud;
+  companyName?: string;
   companyId: string;
   companyKey: Uint8Array;
   pcDeviceId: string;
@@ -107,6 +110,7 @@ export async function createPairingOffer(args: {
   const payload: QrPayload = {
     v: 1,
     ...(args.provider ? { provider: args.provider } : {}),
+    ...(args.companyName ? { companyName: args.companyName } : {}),
     companyId: args.companyId,
     pcDeviceId: args.pcDeviceId,
     expiresAt,
@@ -121,7 +125,13 @@ export async function acceptPairingOffer(args: {
   qrText: string;
   pin: string;
   now?: number;
-}): Promise<{ companyId: string; pcDeviceId: string; companyKey: Uint8Array; provider: PairedCloud }> {
+}): Promise<{
+  companyId: string;
+  pcDeviceId: string;
+  companyKey: Uint8Array;
+  provider: PairedCloud;
+  companyName?: string;
+}> {
   const now = args.now ?? Date.now();
   let payload: QrPayload;
   try {
@@ -143,7 +153,13 @@ export async function acceptPairingOffer(args: {
     );
     const provider: PairedCloud =
       payload.provider === "dropbox" || payload.provider === "gdrive" ? payload.provider : "onedrive";
-    return { companyId: payload.companyId, pcDeviceId: payload.pcDeviceId, companyKey: key, provider };
+    return {
+      companyId: payload.companyId,
+      pcDeviceId: payload.pcDeviceId,
+      companyKey: key,
+      provider,
+      companyName: payload.companyName,
+    };
   } catch (e) {
     if (e instanceof SyncCryptoError) throw new PairingError("Wrong PIN");
     throw e;

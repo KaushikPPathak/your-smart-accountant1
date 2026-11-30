@@ -12,7 +12,7 @@ import { useCompany } from "@/lib/company-context";
 import { connectProvider, isConnected } from "@/lib/cloud-providers";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { syncNowPhone } from "@/lib/sync/phone-sync";
-import { pairedCompanyIds } from "@/components/settings/PhonePairingCard";
+import { pairedCompanyIds, pairedCompanyNames } from "@/components/settings/PhonePairingCard";
 import { connectOneDrive, ensureOneDriveClientId, isOneDriveSignedIn } from "@/lib/sync/onedrive-session";
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import {
@@ -38,7 +38,7 @@ function isProviderConnected(p: SyncProvider): boolean {
 }
 
 export function SyncOneDriveCard() {
-  const { activeCompanyId } = useCompany();
+  const { activeCompanyId, activeMembership } = useCompany();
   const [provider, setProviderState] = useState<SyncProvider>("onedrive");
   const [connected, setConnected] = useState<Record<SyncProvider, boolean>>({
     onedrive: false,
@@ -169,7 +169,12 @@ export function SyncOneDriveCard() {
     setBusy("pair");
     try {
       const store = await appKeyStore();
-      const offer = await startPhonePairing(store, activeCompanyId);
+      const offer = await startPhonePairing(
+        store,
+        activeCompanyId,
+        undefined,
+        activeMembership?.companies?.name,
+      );
       const qr = await QRCode.toDataURL(offer.qrText, { width: 220, margin: 1 });
       setNow(Date.now());
       setPairing({ ...offer, qr });
@@ -208,6 +213,17 @@ export function SyncOneDriveCard() {
               </Button>
             )}
           </div>
+          <div className="rounded border bg-muted/30 p-2 text-[11px] text-muted-foreground">
+            <div>Company open on this phone: {activeMembership?.companies?.name ?? "none"}</div>
+            <div>
+              Paired for:{" "}
+              {pairedCompanyIds().length === 0
+                ? "nothing yet"
+                : pairedCompanyIds()
+                    .map((id) => pairedCompanyNames()[id] ?? id.slice(0, 8))
+                    .join(", ")}
+            </div>
+          </div>
           {activeCompanyId && pairedCompanyIds().includes(activeCompanyId) ? (
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Receives books from the PC</span>
@@ -236,7 +252,9 @@ export function SyncOneDriveCard() {
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Pair this phone from the PC to receive this company's books.
+              This phone is paired for a different company. Open{" "}
+              {pairedCompanyIds().map((id) => pairedCompanyNames()[id] ?? "that company").join(", ") || "the paired company"}{" "}
+              on this phone to receive its books.
             </p>
           )}
           <p className="text-xs text-muted-foreground">
