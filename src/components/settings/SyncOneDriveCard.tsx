@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { useCompany } from "@/lib/company-context";
 import { connectProvider, isConnected } from "@/lib/cloud-providers";
 import { isAndroidTauri } from "@/lib/native-bridge";
+import { syncNowPhone } from "@/lib/sync/phone-sync";
+import { pairedCompanyIds } from "@/components/settings/PhonePairingCard";
 import { connectOneDrive, ensureOneDriveClientId, isOneDriveSignedIn } from "@/lib/sync/onedrive-session";
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import {
@@ -206,8 +208,39 @@ export function SyncOneDriveCard() {
               </Button>
             )}
           </div>
+          {activeCompanyId && pairedCompanyIds().includes(activeCompanyId) ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Receives books from the PC</span>
+              <Button
+                size="sm"
+                disabled={busy !== null || !isPairedConnected}
+                onClick={async () => {
+                  setBusy("now");
+                  try {
+                    const r = await syncNowPhone(activeCompanyId);
+                    toast.success(
+                      r.entriesReceived === 0
+                        ? "Nothing new from the PC."
+                        : `Received ${r.entriesReceived} change${r.entriesReceived === 1 ? "" : "s"} from the PC.`,
+                    );
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : "Sync failed");
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Sync now
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Pair this phone from the PC to receive this company's books.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
-            Phone sync screens are not finished yet, so this phone does not send or receive books yet.
+            Sending phone entries to the PC is not built yet, so for now this phone only receives.
           </p>
         </CardContent>
       </Card>

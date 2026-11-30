@@ -5,7 +5,7 @@ import { db } from "@/lib/offline/db";
 import type { BookReader } from "@/lib/sync/pc-publisher";
 import type { BookRow, BookTable } from "@/lib/sync/book-packets";
 
-const CACHE_TABLE: Record<BookTable, string> = {
+export const CACHE_TABLE: Record<BookTable, string> = {
   ledgers: "cache_ledgers",
   items: "cache_items",
   vouchers: "cache_vouchers",
