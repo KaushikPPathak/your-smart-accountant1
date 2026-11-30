@@ -42,7 +42,7 @@ import {
   isOneDriveSignedIn,
   oneDriveTokenProvider,
 } from "@/lib/sync/onedrive-session";
-import { defaultKeychainKeyStore } from "@/lib/sync/keychain-store";
+import { appKeyStore } from "@/lib/sync/app-key-store";
 
 function formatWhen(iso: string | null): string {
   if (!iso) return "Never";
@@ -115,7 +115,7 @@ export function CloudBackupCard() {
       ensureOneDriveClientId();
       setBusy(id);
       try {
-        await connectOneDrive(await defaultKeychainKeyStore());
+        await connectOneDrive(await appKeyStore());
         refreshConnections();
         toast.success("Connected to OneDrive");
       } catch (e) {
@@ -157,7 +157,7 @@ export function CloudBackupCard() {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const fileName = `${safeName(name)}_${stamp}.${LACCBAK_EXT}`;
       const accessToken =
-        id === "onedrive" ? await oneDriveTokenProvider(await defaultKeychainKeyStore())() : undefined;
+        id === "onedrive" ? await oneDriveTokenProvider(await appKeyStore())() : undefined;
       const res = await uploadBackup(id, fileName, contents, accessToken);
       markUserCloudBackupNow();
       setLastAt(getLastUserCloudBackup());

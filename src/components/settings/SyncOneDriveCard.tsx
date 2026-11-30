@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useCompany } from "@/lib/company-context";
 import { connectProvider, isConnected } from "@/lib/cloud-providers";
 import { connectOneDrive, ensureOneDriveClientId, isOneDriveSignedIn } from "@/lib/sync/onedrive-session";
-import { defaultKeychainKeyStore } from "@/lib/sync/keychain-store";
+import { appKeyStore } from "@/lib/sync/app-key-store";
 import {
   SYNC_PROVIDERS,
   SYNC_PROVIDER_LABEL,
@@ -82,7 +82,7 @@ export function SyncOneDriveCard() {
     setBusy(`connect-${p}`);
     try {
       if (p === "onedrive") {
-        const store = await defaultKeychainKeyStore();
+        const store = await appKeyStore();
         await connectOneDrive(store);
       } else {
         await connectProvider(p);
@@ -111,7 +111,7 @@ export function SyncOneDriveCard() {
     setBusy("on");
     try {
       ensureOneDriveClientId();
-      const store = await defaultKeychainKeyStore();
+      const store = await appKeyStore();
       const res = await turnOnSync(syncFolderFor(provider, store), store, activeCompanyId);
       setSyncOn(activeCompanyId, true);
       setSyncOnState(true);
@@ -131,7 +131,7 @@ export function SyncOneDriveCard() {
     if (!activeCompanyId) return;
     setBusy("now");
     try {
-      const store = await defaultKeychainKeyStore();
+      const store = await appKeyStore();
       const res = await syncNowPc(store, activeCompanyId);
       toast.success(
         res.entriesSent === 0
@@ -149,7 +149,7 @@ export function SyncOneDriveCard() {
     if (!activeCompanyId) return;
     setBusy("pair");
     try {
-      const store = await defaultKeychainKeyStore();
+      const store = await appKeyStore();
       const offer = await startPhonePairing(store, activeCompanyId);
       const qr = await QRCode.toDataURL(offer.qrText, { width: 220, margin: 1 });
       setNow(Date.now());
