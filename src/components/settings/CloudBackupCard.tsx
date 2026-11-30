@@ -33,7 +33,7 @@ import {
   type ProviderId,
 } from "@/lib/cloud-providers";
 import { CloudProviderSetupDialog } from "./CloudProviderSetupDialog";
-import { readAndroidSignInTrace } from "@/lib/android-oauth-return";
+import { readAndroidSignInTrace, takeSignInFlash } from "@/lib/android-oauth-return";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import {
   connectOneDrive,
@@ -74,7 +74,11 @@ export function CloudBackupCard() {
       dropbox: { connected: isConnected("dropbox"), label: loadToken("dropbox")?.account_label },
     });
   };
-  useEffect(() => { refreshConnections(); }, []);
+  useEffect(() => {
+    refreshConnections();
+    const flash = takeSignInFlash();
+    if (flash) toast.success(flash);
+  }, []);
 
   // ---------- Manual .laccbak ----------
   const exportOne = async () => {
