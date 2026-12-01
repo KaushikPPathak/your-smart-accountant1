@@ -8,6 +8,7 @@ import { applyBookEntries, type BookRow, type BookTable, type BookWriter } from 
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { processInbox, parseOutboxName, type SyncState } from "@/lib/sync/sync-protocol";
+import { SyncCryptoError } from "@/lib/sync/sync-crypto";
 import { getOrCreateDeviceId, getSyncProvider, syncFolderFor } from "@/lib/sync/sync-setup";
 
 const stateKey = (companyId: string) => `ym_sync_phone_state:${companyId}`;
@@ -79,9 +80,20 @@ export async function syncNowPhone(companyId: string): Promise<PhoneSyncResult> 
   const start = startFromEarliest(names, loadPhoneState(companyId), readerId);
 
   let received = 0;
-  const next = await processInbox(folder, key, companyId, readerId, start, async (entries) => {
-    received += await applyBookEntries(entries, phoneBookWriter, companyId);
-  });
+  let next: SyncState;
+  try {
+    next = await processInbox(folder, key, companyId, readerId, start, async (entries) => {
+      received += await applyBookEntries(entries, phoneBookWriter, companyId);
+    });
+  } catch (e) {
+    if (e instanceof SyncCryptoError) {
+      throw new Error(
+        "Some files in your cloud folder were made with a different key (from an earlier sync). " +
+          "On the PC, turn sync off and on again, then pair this phone again.",
+      );
+    }
+    throw e;
+  }
   savePhoneState(companyId, next);
   return { entriesReceived: received, provider };
 }
