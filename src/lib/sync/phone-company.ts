@@ -3,9 +3,12 @@
 // for this. Books arrive through sync; the company settings are sent later.
 
 import { offlineDb } from "@/lib/offline/db";
+import { forgetTombstones } from "@/lib/recovery/tombstones";
 
 export async function ensurePhoneCompany(companyId: string, name: string): Promise<void> {
   const label = name.trim() || "Company";
+  // A company deleted earlier with the same name must not hide the paired one.
+  await forgetTombstones(companyId, label);
   const existing = await offlineDb.companies.get(companyId);
   if (existing) {
     if (existing.name !== label && name.trim()) {

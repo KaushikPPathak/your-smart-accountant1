@@ -62,3 +62,16 @@ export async function filterTombstoned<T extends { id?: string; company_id?: str
     return true;
   });
 }
+
+/**
+ * Forget deleted-company records that match this company's id or name. Used when
+ * the user creates a company on purpose, or pairs a phone with one: a company
+ * deleted earlier that had the same name must not hide the new one.
+ */
+export async function forgetTombstones(companyId: string, companyName?: string | null): Promise<void> {
+  const list = await getTombstones();
+  if (list.length === 0) return;
+  const n = normalizeCompanyName(companyName ?? "");
+  const next = list.filter((t) => t.companyId !== companyId && !(n && t.normalizedName === n));
+  if (next.length !== list.length) await setMeta(KEY, next);
+}

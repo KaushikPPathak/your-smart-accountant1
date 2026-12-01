@@ -466,6 +466,10 @@ function CompaniesPage() {
           );
         }
 
+        // A company the user creates on purpose must show, even if a deleted
+        // company had the same name.
+        const { forgetTombstones } = await import("@/lib/recovery/tombstones");
+        await forgetTombstones(newId, payload.name);
         savedId = newId;
         setActiveCompanyId(newId);
         toast.success("Company created");
