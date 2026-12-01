@@ -5,6 +5,10 @@ import { finishAndroidReturnIfAny } from "./lib/android-oauth-return";
 import { setupAppShellCache } from "./lib/pwa-registration";
 import { checkSchemaVersionOnBoot } from "./lib/offline/schema-version";
 import "./styles.css";
+import { isAndroidTauri } from "./lib/native-bridge";
+
+// Android: the page is set to 95% and kept clear of the status and gesture bars (see styles.css).
+if (isAndroidTauri()) document.documentElement.classList.add("android-app");
 
 // Self-healing schema check: if the local cache was written by an older
 // version of the app, silently trigger a full snapshot refetch (when

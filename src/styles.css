@@ -995,3 +995,12 @@ html[lang="gu"] body {
   .item-table td .flex,
   .entry-table td .flex { min-width: 0; }
 }
+
+/* Android app: the screen is 5% smaller, and content is kept clear of the
+   status bar at the top. The bottom bar leaves room for the gesture bar. */
+html.android-app {
+  zoom: 0.95;
+}
+html.android-app body {
+  padding-top: max(env(safe-area-inset-top, 0px), 28px);
+}

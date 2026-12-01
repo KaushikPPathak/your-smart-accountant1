@@ -1,3 +1,4 @@
+import { isAndroidTauri } from "@/lib/native-bridge";
 import { Outlet, Link, createRootRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useRef } from "react";
 
@@ -75,7 +76,7 @@ function RootComponent() {
                   </TooltipProvider>
 
                 </BrainProvider>
-                <Toaster richColors position="top-right" />
+                <Toaster richColors position="top-right" offset={isAndroidTauri() ? "3.5rem" : undefined} />
                 <ExportShowcase />
               </CompanyProvider>
             </AuthProvider>
