@@ -97,3 +97,11 @@ export async function syncNowPhone(companyId: string): Promise<PhoneSyncResult> 
   savePhoneState(companyId, next);
   return { entriesReceived: received, provider };
 }
+
+/**
+ * Called when the phone pairs. Batches from this PC up to `startAfter` are
+ * skipped, so files made with an earlier key are never read.
+ */
+export function startPhoneReadingAfter(companyId: string, pcDeviceId: string, startAfter: number): void {
+  savePhoneState(companyId, { lastApplied: { [pcDeviceId]: startAfter } });
+}

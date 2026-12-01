@@ -136,3 +136,14 @@ export async function publishChanges(opts: {
   savePublishState(companyId, state);
   return { state, entriesSent: allEntries.length, batchesWritten };
 }
+
+/**
+ * Clear the record of what was last sent, so the next publish sends every row
+ * again. The batch counter is kept, so new batches never reuse an old number.
+ */
+export function forgetPublishedRows(companyId: string): PublishState {
+  const prev = loadPublishState(companyId);
+  const next: PublishState = { batch: prev.batch, digests: {} };
+  savePublishState(companyId, next);
+  return next;
+}

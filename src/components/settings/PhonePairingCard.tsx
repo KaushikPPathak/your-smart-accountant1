@@ -12,6 +12,7 @@ import { isAndroidRuntime } from "@/lib/native-bridge";
 import { acceptPairingOffer } from "@/lib/sync/pairing";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { ensurePhoneCompany } from "@/lib/sync/phone-company";
+import { startPhoneReadingAfter } from "@/lib/sync/phone-sync";
 import { useCompany } from "@/lib/company-context";
 import { isConnected } from "@/lib/cloud-providers";
 import { SYNC_PROVIDER_LABEL, setSyncProvider } from "@/lib/sync/sync-setup";
@@ -95,10 +96,12 @@ export function PhonePairingCard() {
     if (!qrText) return;
     setBusy(true);
     try {
-      const { companyId, companyKey, provider, companyName } = await acceptPairingOffer({ qrText, pin });
+      const { companyId, companyKey, provider, companyName, pcDeviceId, startAfter } =
+        await acceptPairingOffer({ qrText, pin });
       await (await phoneKeyStore()).set(companyId, companyKey);
       rememberPaired(companyId);
       setSyncProvider(companyId, provider);
+      if (startAfter !== undefined) startPhoneReadingAfter(companyId, pcDeviceId, startAfter);
       if (companyName) rememberPairedName(companyId, companyName);
       // Create the company here with the PC's ID, so the books have a company to open in.
       await ensurePhoneCompany(companyId, companyName ?? "Company");

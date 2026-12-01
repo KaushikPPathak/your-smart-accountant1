@@ -10,7 +10,7 @@ import { appFetch } from "@/lib/http-client";
 import { createDropboxFolder, createGoogleDriveFolder } from "@/lib/sync/dropbox-google-folders";
 import { getFreshAccessToken } from "@/lib/cloud-providers";
 import { dexieBookReader } from "@/lib/sync/dexie-book-reader";
-import { loadPublishState, publishChanges, savePublishState, type PublishResult } from "@/lib/sync/pc-publisher";
+import { forgetPublishedRows, loadPublishState, publishChanges, savePublishState, type PublishResult } from "@/lib/sync/pc-publisher";
 
 const DEVICE_KEY = "ym_sync_device_id";
 
@@ -54,6 +54,10 @@ export async function startPhonePairing(
 ): Promise<PairingOffer & { pcDeviceId: string }> {
   const companyKey = await getOrCreateCompanyKey(store, companyId);
   const pcDeviceId = getOrCreateDeviceId();
+  // The phone starts after the batches that exist now, so older files (made
+  // with an earlier key) are skipped. Every row is sent again on the next Sync
+  // now, so the phone still receives the full set of books.
+  const { batch } = forgetPublishedRows(companyId);
   const offer = await createPairingOffer({
     companyId,
     companyKey,
@@ -61,6 +65,7 @@ export async function startPhonePairing(
     now,
     provider: getSyncProvider(companyId),
     companyName,
+    startAfter: batch,
   });
   return { ...offer, pcDeviceId };
 }

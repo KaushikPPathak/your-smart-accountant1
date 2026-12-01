@@ -44,6 +44,8 @@ interface QrPayload {
   provider?: PairedCloud;
   /** Shown on the phone so the user can find the same company there. */
   companyName?: string;
+  /** Batches up to this number are older than the pairing and are skipped by the phone. */
+  startAfter?: number;
   companyId: string;
   pcDeviceId: string;
   expiresAt: number;
@@ -89,6 +91,7 @@ function aadFor(companyId: string, pcDeviceId: string, expiresAt: number): Uint8
 export async function createPairingOffer(args: {
   provider?: PairedCloud;
   companyName?: string;
+  startAfter?: number;
   companyId: string;
   companyKey: Uint8Array;
   pcDeviceId: string;
@@ -111,6 +114,7 @@ export async function createPairingOffer(args: {
     v: 1,
     ...(args.provider ? { provider: args.provider } : {}),
     ...(args.companyName ? { companyName: args.companyName } : {}),
+    ...(args.startAfter !== undefined ? { startAfter: args.startAfter } : {}),
     companyId: args.companyId,
     pcDeviceId: args.pcDeviceId,
     expiresAt,
@@ -131,6 +135,7 @@ export async function acceptPairingOffer(args: {
   companyKey: Uint8Array;
   provider: PairedCloud;
   companyName?: string;
+  startAfter?: number;
 }> {
   const now = args.now ?? Date.now();
   let payload: QrPayload;
@@ -159,6 +164,7 @@ export async function acceptPairingOffer(args: {
       companyKey: key,
       provider,
       companyName: payload.companyName,
+      startAfter: typeof payload.startAfter === "number" ? payload.startAfter : undefined,
     };
   } catch (e) {
     if (e instanceof SyncCryptoError) throw new PairingError("Wrong PIN");
