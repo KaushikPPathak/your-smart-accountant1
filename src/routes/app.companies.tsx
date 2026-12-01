@@ -9,6 +9,8 @@ import { GstinInlineError } from "@/components/GstinInlineError";
 import { RestoreFromCloudDialog } from "@/components/RestoreFromCloudDialog";
 import { RestoreFromFileDialog } from "@/components/RestoreFromFileDialog";
 import { Button } from "@/components/ui/button";
+import { PhonePairingCard } from "@/components/settings/PhonePairingCard";
+import { isAndroidTauri } from "@/lib/native-bridge";
 import { Input } from "@/components/ui/input";
 import { FyDatePicker } from "@/components/ui/fy-date-picker";
 import { Label } from "@/components/ui/label";
@@ -615,6 +617,8 @@ function CompaniesPage() {
 
   return (
     <div className="space-y-6">
+      {/* On the phone, a company can come from the PC's pairing code, so pairing is available here. */}
+      {isAndroidTauri() && <PhonePairingCard />}
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Companies</h1>

@@ -17,7 +17,7 @@ import {
 } from "@/lib/tech-user";
 import { writeLocalMirror, getLastLocalMirror } from "@/lib/local-mirror";
 import { runAppDataMigrationsOnce } from "@/lib/app-data-migrations";
-import { hasNativeStorage } from "@/lib/native-bridge";
+import { hasNativeStorage, isAndroidTauri } from "@/lib/native-bridge";
 import { AccountGroupsProvider } from "@/lib/account-groups-runtime";
 import { KeyboardCheatSheet } from "@/components/vouchers/KeyboardCheatSheet";
 import { MastersProvider } from "@/lib/masters-cache";
@@ -309,6 +309,11 @@ function AppLayout() {
         <Button asChild>
           <Link to="/app/companies" search={{ new: 1 } as never}>Create company</Link>
         </Button>
+        {isAndroidTauri() && (
+          <Button asChild variant="outline">
+            <Link to="/app/companies">Scan code from PC</Link>
+          </Button>
+        )}
       </div>
     );
   }
