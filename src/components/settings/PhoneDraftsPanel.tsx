@@ -1,5 +1,6 @@
-// Vouchers saved on the phone wait here. On the phone the user sends them to
-// the PC; on the PC the user checks them and posts or discards each one.
+// Vouchers saved on a phone. The phone sends them to the PC by itself; the
+// PC gets them on Sync now. Here the PC user reviews and posts or discards.
+// The card shows only when there is something waiting.
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -9,11 +10,11 @@ import { useCompany } from "@/lib/company-context";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { formatINR } from "@/lib/utils/currency-utils";
 import {
+  DRAFTS_CHANGED,
   discardPcDraft,
   listPcDrafts,
   listPhoneDrafts,
   postPcDraft,
-  receivePhoneDrafts,
   sendPhoneDrafts,
   type VoucherDraft,
 } from "@/lib/sync/phone-drafts";
@@ -39,45 +40,31 @@ export function PhoneDraftsPanel() {
   const [drafts, setDrafts] = useState<VoucherDraft[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const reload = (companyId: string | null | undefined) => {
-    if (!companyId) {
-      setDrafts([]);
-      return;
-    }
-    setDrafts(phone ? listPhoneDrafts(companyId) : listPcDrafts(companyId));
+  const reload = () => {
+    if (!activeCompanyId) return setDrafts([]);
+    setDrafts(phone ? listPhoneDrafts(activeCompanyId) : listPcDrafts(activeCompanyId));
   };
 
   useEffect(() => {
-    reload(activeCompanyId);
+    reload();
+    window.addEventListener(DRAFTS_CHANGED, reload);
+    return () => window.removeEventListener(DRAFTS_CHANGED, reload);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCompanyId, phone]);
 
-  if (!activeCompanyId) return null;
+  if (!activeCompanyId || drafts.length === 0) return null;
   const companyId = activeCompanyId;
 
-  const send = async () => {
+  const sendNow = async () => {
     setBusy("send");
     try {
-      const n = await sendPhoneDrafts(companyId);
-      toast.success(`Sent ${n} draft${n === 1 ? "" : "s"} to the PC.`);
+      await sendPhoneDrafts(companyId);
+      toast.success("Sent to the PC.");
     } catch (e) {
       toast.error(errorText(e));
     } finally {
       setBusy(null);
-      reload(companyId);
-    }
-  };
-
-  const check = async () => {
-    setBusy("check");
-    try {
-      const n = await receivePhoneDrafts(companyId);
-      toast.success(n === 0 ? "No new drafts from the phone." : `Received ${n} new draft${n === 1 ? "" : "s"} from the phone.`);
-    } catch (e) {
-      toast.error(errorText(e));
-    } finally {
-      setBusy(null);
-      reload(companyId);
+      reload();
     }
   };
 
@@ -85,58 +72,56 @@ export function PhoneDraftsPanel() {
     setBusy(d.id);
     try {
       await postPcDraft(d);
-      toast.success("Voucher posted to the books.");
+      toast.success("Voucher added to the books.");
     } catch (e) {
       toast.error(errorText(e));
     } finally {
       setBusy(null);
-      reload(companyId);
+      reload();
     }
   };
 
   const discard = (d: VoucherDraft) => {
     discardPcDraft(companyId, d.id);
-    reload(companyId);
+    reload();
   };
+
+  if (phone) {
+    return (
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle>Waiting to go to the PC</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {drafts.length} voucher{drafts.length === 1 ? "" : "s"} saved on this phone. They go to the PC automatically when this phone is online.
+          </p>
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={sendNow}>
+            Send now
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card className="mt-4">
       <CardHeader>
-        <CardTitle>Phone drafts</CardTitle>
+        <CardTitle>Vouchers from phones</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        {phone ? (
-          <>
-            <p className="text-sm text-muted-foreground">
-              Vouchers you save on this phone wait here until they are sent to the PC. The PC posts them after review.
-            </p>
-            <Button size="sm" disabled={busy !== null || drafts.length === 0} onClick={send}>
-              Send {drafts.length} draft{drafts.length === 1 ? "" : "s"} to PC
-            </Button>
-            {drafts.map((d) => (
-              <div key={d.id} className="text-sm">{draftLine(d)}</div>
-            ))}
-          </>
-        ) : (
-          <>
-            <p className="text-sm text-muted-foreground">
-              Vouchers entered on a phone come here after you check. Post a draft to add it to the books, or discard it.
-            </p>
-            <Button size="sm" variant="outline" disabled={busy !== null} onClick={check}>
-              Check for phone drafts
-            </Button>
-            {drafts.length === 0 && <p className="text-sm text-muted-foreground">No drafts waiting.</p>}
-            {drafts.map((d) => (
-              <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm">
-                <span>{draftLine(d)}</span>
-                <span className="flex gap-2">
-                  <Button size="sm" disabled={busy !== null} onClick={() => post(d)}>Post</Button>
-                  <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => discard(d)}>Discard</Button>
-                </span>
-              </div>
-            ))}
-          </>
-        )}
+        <p className="text-sm text-muted-foreground">
+          Check each one, then post it to add it to the books, or discard it.
+        </p>
+        {drafts.map((d) => (
+          <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm">
+            <span>{draftLine(d)}</span>
+            <span className="flex gap-2">
+              <Button size="sm" disabled={busy !== null} onClick={() => post(d)}>Post</Button>
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => discard(d)}>Discard</Button>
+            </span>
+          </div>
+        ))}
       </CardContent>
     </Card>
   );

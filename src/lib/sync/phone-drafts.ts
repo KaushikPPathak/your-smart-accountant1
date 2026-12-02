@@ -112,7 +112,11 @@ function readJson<T>(key: string, fallback: T): T {
 /** Drafts must not be lost silently, so a failed write is raised to the caller. */
 function writeJson(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value));
+  window.dispatchEvent(new Event(DRAFTS_CHANGED));
 }
+
+/** Fired whenever a draft list changes, so open screens can refresh. */
+export const DRAFTS_CHANGED = "ym-drafts-changed";
 
 // Phone
 
@@ -131,6 +135,21 @@ export function addPhoneDraft(companyId: string, kind: DraftKind, snap: Record<s
   };
   writeJson(PHONE_DRAFTS(companyId), [...listPhoneDrafts(companyId), draft]);
   return draft;
+}
+
+/**
+ * Save a phone voucher as a draft and send it to the PC straight away when
+ * possible. If the phone is offline or not paired the draft waits and goes
+ * with the next send. Returns true when it was sent now.
+ */
+export async function saveDraftOnPhone(companyId: string, kind: DraftKind, snap: Record<string, unknown>): Promise<boolean> {
+  addPhoneDraft(companyId, kind, snap);
+  try {
+    await sendPhoneDrafts(companyId);
+    return listPhoneDrafts(companyId).length === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Send every waiting draft to the PC. Sent drafts leave the phone. */

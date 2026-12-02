@@ -30,6 +30,7 @@ import {
   type SyncProvider,
 } from "@/lib/sync/sync-setup";
 import { PAIRING_TTL_MS, type PairingOffer } from "@/lib/sync/pairing";
+import { receivePhoneDrafts } from "@/lib/sync/phone-drafts";
 
 type Pairing = PairingOffer & { qr: string };
 
@@ -152,10 +153,17 @@ export function SyncOneDriveCard() {
     try {
       const store = await appKeyStore();
       const res = await syncNowPc(store, activeCompanyId);
+      // Phone drafts arrive in the same step, so one Sync now does everything.
+      const fromPhones = await receivePhoneDrafts(activeCompanyId).catch(() => 0);
       toast.success(
-        res.entriesSent === 0
-          ? "Nothing new to send."
-          : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to ${SYNC_PROVIDER_LABEL[provider]}.`,
+        [
+          res.entriesSent === 0
+            ? "Nothing new to send."
+            : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to ${SYNC_PROVIDER_LABEL[provider]}.`,
+          fromPhones > 0 ? `${fromPhones} new voucher${fromPhones === 1 ? "" : "s"} from the phone to review.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Sync failed");
