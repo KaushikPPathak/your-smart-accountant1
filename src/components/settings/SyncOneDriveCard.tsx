@@ -38,7 +38,7 @@ function isProviderConnected(p: SyncProvider): boolean {
 }
 
 export function SyncOneDriveCard() {
-  const { activeCompanyId, activeMembership } = useCompany();
+  const { activeCompanyId, activeMembership, refresh: refreshCompanies } = useCompany();
   const [provider, setProviderState] = useState<SyncProvider>("onedrive");
   const [connected, setConnected] = useState<Record<SyncProvider, boolean>>({
     onedrive: false,
@@ -234,6 +234,8 @@ export function SyncOneDriveCard() {
                   setBusy("now");
                   try {
                     const r = await syncNowPhone(activeCompanyId);
+                    // Reload the company so its synced settings (inventory, FY) apply at once.
+                    await refreshCompanies().catch(() => undefined);
                     toast.success(
                       r.entriesReceived === 0
                         ? "Nothing new from the PC."

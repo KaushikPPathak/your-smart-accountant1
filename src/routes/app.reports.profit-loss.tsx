@@ -50,7 +50,8 @@ function ProfitLoss() {
   // direct income (Sales, Job Work) and direct expense (Purchases, Factory
   // Wages) must appear in P&L — otherwise those ledgers silently disappear
   // from every profitability report.
-  const inventoryEnabled = !!activeMembership?.companies?.inventory_enabled;
+  // Same rule as the rest of the app: a company with no saved choice keeps inventory on.
+  const inventoryEnabled = companyFeatures(activeMembership?.companies as never).inventory;
   const navigate = useNavigate();
   const { from, to, setFrom, setTo } = useFyRangeState();
   const { view, setView } = useReportView("profit-loss");
