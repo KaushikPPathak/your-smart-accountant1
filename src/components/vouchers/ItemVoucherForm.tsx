@@ -9,6 +9,8 @@ import {
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { isAndroidTauri } from "@/lib/native-bridge";
+import { addPhoneDraft } from "@/lib/sync/phone-drafts";
 import { Pencil, Plus, Save, Truck, UserPlus, X } from "lucide-react";
 import { QuickLedgerDialog, type QuickLedger } from "./QuickLedgerDialog";
 import { QuickItemDialog, type QuickItem } from "./QuickItemDialog";
@@ -1037,6 +1039,12 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
       } catch {
         /* ignore */
       }
+    }
+    // On the phone a voucher is kept as a draft; the PC posts it after review.
+    if (isAndroidTauri()) {
+      addPhoneDraft(snap.companyId, "item", snap as unknown as Record<string, unknown>);
+      toast.success("Saved as a draft. Send it to the PC from Settings.");
+      return;
     }
     enqueueSave(
       `${cfg.title} ${snap.voucherDate}`,

@@ -34,6 +34,7 @@ import { StaffPinPanel } from "@/components/StaffPinPanel";
 import { DataLocationCard } from "@/components/settings/DataLocationCard";
 import { CloudBackupCard } from "@/components/settings/CloudBackupCard";
 import { SyncOneDriveCard } from "@/components/settings/SyncOneDriveCard";
+import { PhoneDraftsPanel } from "@/components/settings/PhoneDraftsPanel";
 import { PhonePairingCard } from "@/components/settings/PhonePairingCard";
 import { ReleaseChannelPicker } from "@/components/settings/ReleaseChannelPicker";
 import { UpiQrSettingsCard } from "@/components/settings/UpiQrSettingsCard";
@@ -379,6 +380,7 @@ function SettingsPage() {
       <DataLocationCard />
       <CloudBackupCard />
       <SyncOneDriveCard />
+      <PhoneDraftsPanel />
       <PhonePairingCard />
       <ConnectAccountCard />
 
