@@ -11,6 +11,7 @@
 
 import type { CloudFolder } from "@/lib/sync/cloud-folder";
 import {
+  SyncCryptoError,
   decryptPacket,
   encryptPacket,
   packetAad,
@@ -130,6 +131,16 @@ export async function publishBatch(
  * Stops at the first gap so a missing file is picked up on a later cycle.
  * Returns the updated state and writes this device's acknowledgements.
  */
+export interface InboxOptions {
+  /**
+   * Skip a batch that cannot be decrypted with this device's key (it was made
+   * under an older key) instead of stopping. The batch is still acknowledged,
+   * so the sender can clean it up. Only the drafts reader uses this.
+   */
+  skipUnreadable?: boolean;
+  onSkipped?: (sender: string, batch: number) => void;
+}
+
 export async function processInbox(
   folder: CloudFolder,
   key: Uint8Array,
@@ -137,6 +148,7 @@ export async function processInbox(
   readerId: string,
   state: SyncState,
   apply: (entries: SyncEntry[], meta: { sender: string; batch: number }) => Promise<void>,
+  opts: InboxOptions = {},
 ): Promise<SyncState> {
   checkIds(companyId, readerId);
   const next: SyncState = { lastApplied: { ...state.lastApplied } };
@@ -154,12 +166,23 @@ export async function processInbox(
     for (const batch of sorted) {
       if (batch < expected) continue; // already applied
       if (batch > expected) break; // gap: wait for the missing batch
-      const file = await readEncrypted<{ deviceId: string; batch: number; entries: SyncEntry[] }>(
-        folder,
-        key,
-        outboxName(sender, batch),
-        outboxAad(companyId, sender, batch),
-      );
+      let file: { deviceId: string; batch: number; entries: SyncEntry[] } | null;
+      try {
+        file = await readEncrypted<{ deviceId: string; batch: number; entries: SyncEntry[] }>(
+          folder,
+          key,
+          outboxName(sender, batch),
+          outboxAad(companyId, sender, batch),
+        );
+      } catch (e) {
+        if (opts.skipUnreadable && e instanceof SyncCryptoError) {
+          opts.onSkipped?.(sender, batch);
+          next.lastApplied[sender] = batch;
+          expected = batch + 1;
+          continue;
+        }
+        throw e;
+      }
       if (!file || file.deviceId !== sender || file.batch !== batch) {
         throw new SyncProtocolError(`Batch ${batch} from ${sender} is inconsistent`);
       }
@@ -237,6 +260,62 @@ export async function readLatestSnapshot(
   const snap = await readEncrypted<Snapshot>(folder, key, latest, snapshotAad(companyId, batch));
   if (!snap || snap.batch !== batch) throw new SyncProtocolError("Snapshot is inconsistent");
   return snap;
+}
+
+// ---------- Draft state (shared record of posted / discarded drafts) ----------
+
+const DRAFT_STATE_NAME = "draft-state.enc";
+const draftStateAad = (companyId: string) => packetAad({ companyId, kind: "draft-state", sequence: 0 });
+
+export type DraftHandledState = "posting" | "posted" | "discarded";
+
+/** One record per draft ID. Written by the PC; read by the phone and the PC. */
+export interface DraftStateFile {
+  handled: Record<string, { state: DraftHandledState; at: string }>;
+}
+
+export async function readDraftState(folder: CloudFolder, key: Uint8Array, companyId: string): Promise<DraftStateFile> {
+  checkIds(companyId);
+  const st = await readEncrypted<DraftStateFile>(folder, key, DRAFT_STATE_NAME, draftStateAad(companyId));
+  return st && st.handled ? st : { handled: {} };
+}
+
+export async function writeDraftState(
+  folder: CloudFolder,
+  key: Uint8Array,
+  companyId: string,
+  st: DraftStateFile,
+): Promise<void> {
+  checkIds(companyId);
+  await writeEncrypted(folder, key, DRAFT_STATE_NAME, draftStateAad(companyId), st);
+}
+
+/** The highest batch each reader has acknowledged from this sender, by reader. */
+export async function readAcksFrom(
+  folder: CloudFolder,
+  key: Uint8Array,
+  companyId: string,
+  sender: string,
+): Promise<Record<string, number>> {
+  checkIds(companyId, sender);
+  const out: Record<string, number> = {};
+  for (const n of await folder.list("ack-")) {
+    const p = parseAckName(n);
+    if (!p || p.sender !== sender) continue;
+    const ack = await readEncrypted<{ batch: number }>(folder, key, n, ackAad(companyId, p.reader, p.sender));
+    if (ack) out[p.reader] = ack.batch;
+  }
+  return out;
+}
+
+/** This device's own outbox batches, by batch number. */
+export async function listOwnBatches(folder: CloudFolder, deviceId: string): Promise<{ name: string; batch: number }[]> {
+  const out: { name: string; batch: number }[] = [];
+  for (const n of await folder.list("outbox-")) {
+    const p = parseOutboxName(n);
+    if (p && p.deviceId === deviceId) out.push({ name: n, batch: p.batch });
+  }
+  return out;
 }
 
 export type { EncryptedPacket };

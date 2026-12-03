@@ -30,7 +30,7 @@ import {
   type SyncProvider,
 } from "@/lib/sync/sync-setup";
 import { PAIRING_TTL_MS, type PairingOffer } from "@/lib/sync/pairing";
-import { receivePhoneDrafts } from "@/lib/sync/phone-drafts";
+import { reconcilePhoneDrafts, receivePhoneDrafts } from "@/lib/sync/phone-drafts";
 
 type Pairing = PairingOffer & { qr: string };
 
@@ -154,13 +154,18 @@ export function SyncOneDriveCard() {
       const store = await appKeyStore();
       const res = await syncNowPc(store, activeCompanyId);
       // Phone drafts arrive in the same step, so one Sync now does everything.
-      const fromPhones = await receivePhoneDrafts(activeCompanyId).catch(() => 0);
+      const fromPhones = await receivePhoneDrafts(activeCompanyId).catch(() => ({ added: 0, skipped: 0 }));
       toast.success(
         [
           res.entriesSent === 0
             ? "Nothing new to send."
             : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to ${SYNC_PROVIDER_LABEL[provider]}.`,
-          fromPhones > 0 ? `${fromPhones} new voucher${fromPhones === 1 ? "" : "s"} from the phone to review.` : "",
+          fromPhones.added > 0
+            ? `${fromPhones.added} new voucher${fromPhones.added === 1 ? "" : "s"} from the phone to review.`
+            : "",
+          fromPhones.skipped > 0
+            ? `${fromPhones.skipped} batch${fromPhones.skipped === 1 ? "" : "es"} from a phone could not be read with this PC's key and were skipped.`
+            : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -242,6 +247,8 @@ export function SyncOneDriveCard() {
                   setBusy("now");
                   try {
                     const r = await syncNowPhone(activeCompanyId);
+                    // Update which phone drafts the PC has received or finished.
+                    await reconcilePhoneDrafts(activeCompanyId).catch(() => 0);
                     // Reload the company so its synced settings (inventory, FY) apply at once.
                     await refreshCompanies().catch(() => undefined);
                     toast.success(

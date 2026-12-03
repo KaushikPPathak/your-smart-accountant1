@@ -1044,7 +1044,7 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
     if (isAndroidTauri()) {
       void saveDraftOnPhone(snap.companyId, "item", snap as unknown as Record<string, unknown>).then((sent) =>
         toast.success(sent ? "Saved and sent to the PC." : "Saved. It will go to the PC when this phone is online."),
-      );
+      ).catch((e) => toast.error(e instanceof Error ? e.message : "Could not save the draft"));
       return;
     }
     enqueueSave(

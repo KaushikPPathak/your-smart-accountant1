@@ -1,40 +1,107 @@
-// Voucher drafts entered on the phone. A phone never posts a voucher to its
-// own books: the entry is kept as a draft, sent to the PC in an encrypted
-// batch, and the PC shows it for the user to post or discard. Posting always
-// happens on the PC, so the PC stays the authority for posted data.
+// Voucher drafts entered on a phone. A phone never posts a voucher to its own
+// books: the entry is kept as a draft, sent to the PC in an encrypted batch,
+// and the PC posts or discards it after review.
+//
+// Identity: every draft has an ID, and that ID is the dedupe key everywhere.
+// The PC records each draft's state (posting, posted, discarded) in one
+// encrypted file in the user's cloud folder, so the record survives a cleared
+// browser or a new browser. A post is claimed in that file before the voucher
+// is saved, so a crash cannot silently post the same draft twice.
+//
+// Failure rules:
+// - Send is per batch. A batch is either written or not; drafts in a failed
+//   batch stay "waiting" and are sent again later.
+// - A sent draft stays on the phone, marked "sent", until the PC has
+//   acknowledged its batch. It is removed only when the PC posts or discards it.
+// - A batch the PC cannot decrypt (made under an old key) is skipped and
+//   acknowledged, so it can be cleaned up instead of blocking later batches.
+// - The phone deletes its own batch files only when every draft in them is
+//   finished (posted or discarded). A draft that is never finished keeps its
+//   batch, so growth is bounded by the number of unfinished drafts.
 
 import type { CloudFolder } from "@/lib/sync/cloud-folder";
-import type { KeyStore } from "@/lib/sync/sync-crypto";
-import { getOrCreateCompanyKey } from "@/lib/sync/sync-crypto";
-import { processInbox, publishBatch, type SyncEntry, type SyncState } from "@/lib/sync/sync-protocol";
+import { getOrCreateCompanyKey, type KeyStore } from "@/lib/sync/sync-crypto";
+import {
+  listOwnBatches,
+  processInbox,
+  publishBatch,
+  readAcksFrom,
+  readDraftState,
+  writeDraftState,
+  type DraftStateFile,
+  type SyncEntry,
+  type SyncState,
+} from "@/lib/sync/sync-protocol";
 import { startFromEarliest } from "@/lib/sync/phone-sync";
 import { getOrCreateDeviceId, getSyncProvider, syncFolderFor } from "@/lib/sync/sync-setup";
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { newId } from "@/lib/utils/sys-utils";
-import { runEntryVoucherCreate, runItemVoucherCreate } from "@/lib/offline/voucher-executors";
-import type { EntryVoucherSnap, ItemVoucherSnap } from "@/lib/offline/voucher-executors";
+import {
+  runEntryVoucherCreate,
+  runItemVoucherCreate,
+  type EntryVoucherSnap,
+  type ItemVoucherSnap,
+} from "@/lib/offline/voucher-executors";
 
 export type DraftKind = "entry" | "item";
 
+/** What travels in a batch and is kept on the PC. */
 export interface VoucherDraft {
   id: string;
   kind: DraftKind;
   companyId: string;
   createdAt: string;
+  /** The phone that made the draft, so batches from two phones are distinguishable. */
+  senderDeviceId: string;
   /** The same snapshot the voucher form would post on the PC. */
   snap: Record<string, unknown>;
+}
+
+/** A draft on the phone, with where it is in the send. */
+export interface PhoneDraft extends VoucherDraft {
+  status: "waiting" | "sent";
+  sentBatch?: number;
+  /** True once the PC has acknowledged the batch that holds this draft. */
+  acked?: boolean;
+}
+
+/** A draft on the PC, waiting to be posted. */
+export interface PcDraft extends VoucherDraft {
+  /** The app stopped during a post; check the books before posting again. */
+  interrupted?: boolean;
+  /** The reason the last Post failed, shown on the row. */
+  lastError?: string;
 }
 
 /** Drafts per outbox batch, so one batch stays small. */
 export const DRAFTS_PER_BATCH = 100;
 export const DRAFT_ENTRY_KIND = "draft.put";
+export const DRAFTS_CHANGED = "ym-drafts-changed";
+/** Above this many characters of drafts, the screen warns that storage is nearly full. */
+export const STORAGE_WARN_CHARS = 3_000_000;
 
-// ---------- pure transport (no storage, testable) ----------
+const CLOUD_UNREACHABLE = "Could not reach your cloud folder, so nothing was posted. Check your connection and try again.";
+const STORAGE_FULL = "This device's storage is full. Send or post some drafts, then try again.";
+
+// ---------- pure logic (no storage, testable) ----------
+
+/** The fields that travel to the PC. */
+export function toWire(d: VoucherDraft): VoucherDraft {
+  return {
+    id: d.id,
+    kind: d.kind,
+    companyId: d.companyId,
+    createdAt: d.createdAt,
+    senderDeviceId: d.senderDeviceId,
+    snap: d.snap,
+  };
+}
 
 /**
- * Write the drafts to the cloud as outbox batches. Returns the ids sent and
- * the last batch number used, so the caller can keep its counter.
+ * Write drafts to the cloud as outbox batches, one batch per chunk. Each batch
+ * is all-or-nothing. A failure stops the send: batches already written are
+ * reported through onBatchSent, and the rest are not written.
  */
 export async function sendDraftBatches(
   folder: CloudFolder,
@@ -50,7 +117,7 @@ export async function sendDraftBatches(
   for (let i = 0; i < drafts.length; i += DRAFTS_PER_BATCH) {
     const chunk = drafts.slice(i, i + DRAFTS_PER_BATCH);
     batch += 1;
-    const entries: SyncEntry[] = chunk.map((d) => ({ kind: DRAFT_ENTRY_KIND, data: d }));
+    const entries: SyncEntry[] = chunk.map((d) => ({ kind: DRAFT_ENTRY_KIND, data: toWire(d) }));
     await publishBatch(folder, key, companyId, deviceId, batch, entries);
     const ids = chunk.map((d) => d.id);
     sentIds.push(...ids);
@@ -60,8 +127,9 @@ export async function sendDraftBatches(
 }
 
 /**
- * Read new draft batches from the phone. Drafts already known (pending or
- * already handled on the PC) are skipped, so a re-read never duplicates one.
+ * Read new draft batches from the phones. A draft is added once: an ID already
+ * pending, or already finished (posted or discarded), is skipped. Batches that
+ * cannot be decrypted are skipped and counted.
  */
 export async function receiveDraftBatches(
   folder: CloudFolder,
@@ -70,25 +138,98 @@ export async function receiveDraftBatches(
   readerId: string,
   state: SyncState,
   pending: VoucherDraft[],
-  handledIds: string[],
-): Promise<{ drafts: VoucherDraft[]; added: number; state: SyncState }> {
+  finishedIds: string[],
+): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState }> {
   const names = await folder.list("outbox-");
   const start = startFromEarliest(names, state, readerId);
-  const known = new Set<string>([...handledIds, ...pending.map((d) => d.id)]);
+  const known = new Set<string>([...finishedIds, ...pending.map((d) => d.id)]);
   const byId = new Map(pending.map((d) => [d.id, d] as const));
   let added = 0;
-  const next = await processInbox(folder, key, companyId, readerId, start, async (entries) => {
-    for (const e of entries) {
-      if (e.kind !== DRAFT_ENTRY_KIND) continue;
-      const d = e.data as VoucherDraft | null;
-      if (!d || typeof d.id !== "string" || d.companyId !== companyId) continue;
-      if (known.has(d.id)) continue;
-      known.add(d.id);
-      byId.set(d.id, d);
-      added++;
+  let skipped = 0;
+  const next = await processInbox(
+    folder,
+    key,
+    companyId,
+    readerId,
+    start,
+    async (entries) => {
+      for (const e of entries) {
+        if (e.kind !== DRAFT_ENTRY_KIND) continue;
+        const d = e.data as VoucherDraft | null;
+        if (!d || typeof d.id !== "string" || d.companyId !== companyId) continue;
+        if (known.has(d.id)) continue;
+        known.add(d.id);
+        byId.set(d.id, d);
+        added++;
+      }
+    },
+    { skipUnreadable: true, onSkipped: () => skipped++ },
+  );
+  for (const id of finishedIds) byId.delete(id);
+  return { drafts: [...byId.values()], added, skipped, state: next };
+}
+
+export type PostPlan = "post" | "already" | "interrupted";
+
+/**
+ * Decide what a Post request should do, from the shared draft state.
+ * - already: posted or discarded elsewhere; never post again.
+ * - interrupted: a post was started and never finished; ask before posting again.
+ */
+export function planPost(state: DraftStateFile, id: string, force: boolean): PostPlan {
+  const cur = state.handled[id];
+  if (cur && (cur.state === "posted" || cur.state === "discarded")) return "already";
+  if (cur && cur.state === "posting" && !force) return "interrupted";
+  return "post";
+}
+
+/**
+ * Update the phone's drafts from the shared state. Finished drafts (posted or
+ * discarded) leave the phone. A sent draft is marked acknowledged once the PC
+ * has acknowledged its batch.
+ */
+export function applyReconcile(
+  drafts: PhoneDraft[],
+  state: DraftStateFile,
+  ackedFor: (batch: number) => boolean,
+): { drafts: PhoneDraft[]; removed: number } {
+  let removed = 0;
+  const out: PhoneDraft[] = [];
+  for (const d of drafts) {
+    const cur = state.handled[d.id];
+    if (cur && (cur.state === "posted" || cur.state === "discarded")) {
+      removed++;
+      continue;
     }
+    if (d.status === "sent") {
+      out.push({ ...d, acked: d.sentBatch !== undefined && ackedFor(d.sentBatch) });
+    } else {
+      out.push(d);
+    }
+  }
+  return { drafts: out, removed };
+}
+
+/**
+ * Batches below this number hold only finished drafts and may be deleted.
+ * null means no sent draft remains, so every own batch may be deleted.
+ */
+export function purgeFloor(remaining: PhoneDraft[]): number | null {
+  const sent = remaining
+    .filter((d) => d.status === "sent" && d.sentBatch !== undefined)
+    .map((d) => d.sentBatch as number);
+  return sent.length ? Math.min(...sent) : null;
+}
+
+/** Run fn once per key: a call made while one is running gets the same promise. */
+export function runOnce<T>(running: Map<string, Promise<T>>, key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = running.get(key);
+  if (existing) return existing;
+  const p = fn().finally(() => {
+    running.delete(key);
   });
-  return { drafts: [...byId.values()], added, state: next };
+  running.set(key, p);
+  return p;
 }
 
 // ---------- local storage (per device, per company) ----------
@@ -97,7 +238,8 @@ const PHONE_DRAFTS = (c: string) => `ym_sync_phone_drafts:${c}`;
 const PHONE_BATCH = (c: string) => `ym_sync_phone_out_batch:${c}`;
 const PC_INBOX = (c: string) => `ym_sync_pc_inbox:${c}`;
 const PC_DRAFTS = (c: string) => `ym_sync_pc_drafts:${c}`;
-const PC_HANDLED = (c: string) => `ym_sync_pc_drafts_done:${c}`;
+/** Written by an earlier version; still read so those drafts are not re-added. */
+const PC_FINISHED_LEGACY = (c: string) => `ym_sync_pc_drafts_done:${c}`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -111,105 +253,288 @@ function readJson<T>(key: string, fallback: T): T {
 
 /** Drafts must not be lost silently, so a failed write is raised to the caller. */
 function writeJson(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value));
-  window.dispatchEvent(new Event(DRAFTS_CHANGED));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    throw new Error(STORAGE_FULL);
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(DRAFTS_CHANGED));
 }
 
-/** Fired whenever a draft list changes, so open screens can refresh. */
-export const DRAFTS_CHANGED = "ym-drafts-changed";
+// Posts in progress on this PC, so a refresh during a post is not shown as interrupted.
+const postingNow = new Set<string>();
+const sendsInFlight = new Map<string, Promise<number>>();
 
 // Phone
 
-export function listPhoneDrafts(companyId: string): VoucherDraft[] {
-  return readJson<VoucherDraft[]>(PHONE_DRAFTS(companyId), []);
+export function listPhoneDrafts(companyId: string): PhoneDraft[] {
+  return readJson<PhoneDraft[]>(PHONE_DRAFTS(companyId), []);
+}
+
+function savePhoneDrafts(companyId: string, list: PhoneDraft[]): void {
+  writeJson(PHONE_DRAFTS(companyId), list);
+}
+
+/** Characters used by this company's drafts, for the storage warning. */
+export function phoneDraftsChars(companyId: string): number {
+  return JSON.stringify(listPhoneDrafts(companyId)).length;
 }
 
 /** Keep a voucher the phone user entered as a draft. Nothing is posted here. */
-export function addPhoneDraft(companyId: string, kind: DraftKind, snap: Record<string, unknown>): VoucherDraft {
-  const draft: VoucherDraft = {
+export function addPhoneDraft(companyId: string, kind: DraftKind, snap: Record<string, unknown>): PhoneDraft {
+  const draft: PhoneDraft = {
     id: newId(),
     kind,
     companyId,
     createdAt: new Date().toISOString(),
+    senderDeviceId: getOrCreateDeviceId(),
     snap: JSON.parse(JSON.stringify(snap)) as Record<string, unknown>,
+    status: "waiting",
   };
-  writeJson(PHONE_DRAFTS(companyId), [...listPhoneDrafts(companyId), draft]);
+  savePhoneDrafts(companyId, [...listPhoneDrafts(companyId), draft]);
   return draft;
 }
 
 /**
  * Save a phone voucher as a draft and send it to the PC straight away when
- * possible. If the phone is offline or not paired the draft waits and goes
- * with the next send. Returns true when it was sent now.
+ * possible. If the phone is offline or not paired the draft waits. Returns
+ * true when this draft was sent now.
  */
-export async function saveDraftOnPhone(companyId: string, kind: DraftKind, snap: Record<string, unknown>): Promise<boolean> {
-  addPhoneDraft(companyId, kind, snap);
+export async function saveDraftOnPhone(
+  companyId: string,
+  kind: DraftKind,
+  snap: Record<string, unknown>,
+): Promise<boolean> {
+  const draft = addPhoneDraft(companyId, kind, snap);
   try {
     await sendPhoneDrafts(companyId);
-    return listPhoneDrafts(companyId).length === 0;
   } catch {
     return false;
   }
+  return listPhoneDrafts(companyId).some((d) => d.id === draft.id && d.status === "sent");
 }
 
-/** Send every waiting draft to the PC. Sent drafts leave the phone. */
-export async function sendPhoneDrafts(companyId: string): Promise<number> {
-  const drafts = listPhoneDrafts(companyId);
-  if (drafts.length === 0) return 0;
+/** Send every waiting draft. A second call while one is running shares it. */
+export function sendPhoneDrafts(companyId: string): Promise<number> {
+  return runOnce(sendsInFlight, companyId, () => doSend(companyId));
+}
+
+async function doSend(companyId: string): Promise<number> {
+  const waiting = listPhoneDrafts(companyId).filter((d) => d.status === "waiting");
+  if (waiting.length === 0) return 0;
   const key = await (await phoneKeyStore()).get(companyId);
   if (!key) throw new Error("This phone is not paired with this company. Pair it from the PC first.");
   const folder = syncFolderFor(getSyncProvider(companyId), await appKeyStore());
-  const last = Number(readJson<number>(PHONE_BATCH(companyId), 0));
-  const result = await sendDraftBatches(folder, key, companyId, getOrCreateDeviceId(), drafts, last, (sentIds, batch) => {
-    writeJson(PHONE_BATCH(companyId), batch);
-    const gone = new Set(sentIds);
-    writeJson(PHONE_DRAFTS(companyId), listPhoneDrafts(companyId).filter((d) => !gone.has(d.id)));
-  });
-  return result.sentIds.length;
+  const deviceId = getOrCreateDeviceId();
+  // Number after anything already in the folder, so a lost local counter can
+  // never overwrite a batch the PC may have read.
+  const own = await listOwnBatches(folder, deviceId);
+  const highest = own.reduce((m, b) => Math.max(m, b.batch), Number(readJson<number>(PHONE_BATCH(companyId), 0)));
+  let sent = 0;
+  try {
+    await sendDraftBatches(folder, key, companyId, deviceId, waiting, highest, (ids, batch) => {
+      const set = new Set(ids);
+      savePhoneDrafts(
+        companyId,
+        listPhoneDrafts(companyId).map((d): PhoneDraft => (set.has(d.id) ? { ...d, status: "sent", sentBatch: batch } : d)),
+      );
+      writeJson(PHONE_BATCH(companyId), batch);
+      sent += ids.length;
+    });
+  } catch {
+    throw new Error(
+      sent === 0
+        ? "Could not reach your cloud folder. The drafts are kept on this phone; try Send again."
+        : `Sent ${sent} of ${waiting.length} drafts. The rest are kept on this phone; try Send again.`,
+    );
+  }
+  return sent;
+}
+
+/** Send again the drafts the PC has not acknowledged. Safe to repeat: IDs dedupe. */
+export async function resendUnacked(companyId: string): Promise<number> {
+  await reconcilePhoneDrafts(companyId).catch(() => 0);
+  savePhoneDrafts(
+    companyId,
+    listPhoneDrafts(companyId).map((d): PhoneDraft =>
+      d.status === "sent" && !d.acked ? { ...d, status: "waiting", sentBatch: undefined, acked: undefined } : d,
+    ),
+  );
+  return sendPhoneDrafts(companyId);
+}
+
+/**
+ * Bring the phone's drafts up to date with the PC: drop finished drafts, mark
+ * acknowledged ones, and delete own batch files that hold only finished drafts.
+ * Returns how many drafts were removed.
+ */
+export async function reconcilePhoneDrafts(companyId: string): Promise<number> {
+  const key = await (await phoneKeyStore()).get(companyId);
+  if (!key) return 0;
+  const folder = syncFolderFor(getSyncProvider(companyId), await appKeyStore());
+  const deviceId = getOrCreateDeviceId();
+  const state = await readDraftState(folder, key, companyId);
+  const acks = await readAcksFrom(folder, key, companyId, deviceId);
+  const ackedFor = (batch: number) => Object.values(acks).some((b) => b >= batch);
+  const { drafts, removed } = applyReconcile(listPhoneDrafts(companyId), state, ackedFor);
+  savePhoneDrafts(companyId, drafts);
+  const floor = purgeFloor(drafts);
+  for (const b of await listOwnBatches(folder, deviceId)) {
+    if (floor !== null && b.batch >= floor) continue;
+    try {
+      await folder.delete(b.name);
+    } catch {
+      // already gone: nothing to do
+    }
+  }
+  return removed;
 }
 
 // PC
 
-export function listPcDrafts(companyId: string): VoucherDraft[] {
-  return readJson<VoucherDraft[]>(PC_DRAFTS(companyId), []);
+export function listPcDrafts(companyId: string): PcDraft[] {
+  return readJson<PcDraft[]>(PC_DRAFTS(companyId), []);
 }
 
-/** Read new drafts from the phones into the PC's review list. */
-export async function receivePhoneDrafts(companyId: string): Promise<number> {
+function savePcDrafts(companyId: string, list: PcDraft[]): void {
+  writeJson(PC_DRAFTS(companyId), list);
+}
+
+async function pcSyncContext(companyId: string) {
   const store: KeyStore = await appKeyStore();
   const key = await getOrCreateCompanyKey(store, companyId);
   const folder = syncFolderFor(getSyncProvider(companyId), store);
+  return { key, folder };
+}
+
+/**
+ * Read new drafts from the phones into the PC's review list. Drafts already
+ * posted or discarded are never added again, even after local data is cleared.
+ */
+export async function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number }> {
+  const { key, folder } = await pcSyncContext(companyId);
+  const st = await readDraftState(folder, key, companyId);
+  const finished = Object.entries(st.handled)
+    .filter(([, v]) => v.state === "posted" || v.state === "discarded")
+    .map(([id]) => id);
+  const legacy = readJson<string[]>(PC_FINISHED_LEGACY(companyId), []);
+  const before = new Map(listPcDrafts(companyId).map((d) => [d.id, d] as const));
   const result = await receiveDraftBatches(
     folder,
     key,
     companyId,
     getOrCreateDeviceId(),
     readJson<SyncState>(PC_INBOX(companyId), { lastApplied: {} }),
-    listPcDrafts(companyId),
-    readJson<string[]>(PC_HANDLED(companyId), []),
+    [...before.values()],
+    [...finished, ...legacy],
   );
-  writeJson(PC_DRAFTS(companyId), result.drafts);
+  savePcDrafts(
+    companyId,
+    result.drafts.map((d): PcDraft => {
+      const interrupted = st.handled[d.id]?.state === "posting" && !postingNow.has(d.id);
+      return { ...d, interrupted, lastError: before.get(d.id)?.lastError };
+    }),
+  );
   writeJson(PC_INBOX(companyId), result.state);
-  return result.added;
+  return { added: result.added, skipped: result.skipped };
 }
 
-function markHandled(companyId: string, id: string): void {
-  const done = readJson<string[]>(PC_HANDLED(companyId), []);
-  if (!done.includes(id)) writeJson(PC_HANDLED(companyId), [...done, id]);
-  writeJson(PC_DRAFTS(companyId), listPcDrafts(companyId).filter((d) => d.id !== id));
+function setPcDraftError(companyId: string, id: string, message: string): void {
+  savePcDrafts(companyId, listPcDrafts(companyId).map((d) => (d.id === id ? { ...d, lastError: message } : d)));
 }
 
-/** Post a draft to the PC's books through the normal voucher path. */
-export async function postPcDraft(draft: VoucherDraft): Promise<void> {
-  if (draft.kind === "entry") {
-    await runEntryVoucherCreate(draft.snap as unknown as EntryVoucherSnap);
-  } else {
-    await runItemVoucherCreate(draft.snap as unknown as ItemVoucherSnap);
+function removePcDraft(companyId: string, id: string): void {
+  savePcDrafts(companyId, listPcDrafts(companyId).filter((d) => d.id !== id));
+}
+
+/**
+ * Post a draft to the PC's books. The post is claimed in the shared state
+ * before the voucher is saved, so a crash cannot post it twice. If the app
+ * stops during a post, the draft is shown as interrupted and is not posted
+ * again until the user confirms with force.
+ */
+export async function postPcDraft(companyId: string, id: string, opts: { force?: boolean } = {}): Promise<void> {
+  const draft = listPcDrafts(companyId).find((d) => d.id === id);
+  if (!draft) throw new Error("This draft is no longer in the list. Check for phone drafts again.");
+  if (postingNow.has(id)) throw new Error("This voucher is already being posted.");
+  let ctx: Awaited<ReturnType<typeof pcSyncContext>>;
+  let st: DraftStateFile;
+  try {
+    ctx = await pcSyncContext(companyId);
+    st = await readDraftState(ctx.folder, ctx.key, companyId);
+  } catch {
+    throw new Error(CLOUD_UNREACHABLE);
   }
-  markHandled(draft.companyId, draft.id);
+  const plan = planPost(st, id, !!opts.force);
+  if (plan === "already") {
+    removePcDraft(companyId, id);
+    return;
+  }
+  if (plan === "interrupted") {
+    throw new Error(
+      "This voucher was being posted when the app stopped. Check the books for it first, then use Post anyway.",
+    );
+  }
+  postingNow.add(id);
+  try {
+    st.handled[id] = { state: "posting", at: new Date().toISOString() };
+    try {
+      await writeDraftState(ctx.folder, ctx.key, companyId, st);
+    } catch {
+      throw new Error(CLOUD_UNREACHABLE);
+    }
+    try {
+      if (draft.kind === "entry") await runEntryVoucherCreate(draft.snap as unknown as EntryVoucherSnap);
+      else await runItemVoucherCreate(draft.snap as unknown as ItemVoucherSnap);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "The voucher could not be posted.";
+      // The voucher was not saved, so release the claim and keep the draft.
+      delete st.handled[id];
+      try {
+        await writeDraftState(ctx.folder, ctx.key, companyId, st);
+      } catch {
+        // The claim stays and the draft shows as interrupted until checked.
+      }
+      setPcDraftError(companyId, id, message);
+      throw new Error(message);
+    }
+    st.handled[id] = { state: "posted", at: new Date().toISOString() };
+    try {
+      await writeDraftState(ctx.folder, ctx.key, companyId, st);
+    } catch {
+      removePcDraft(companyId, id);
+      throw new Error(
+        "The voucher was posted, but its record could not be saved to your cloud folder. Check the books before posting again.",
+      );
+    }
+    removePcDraft(companyId, id);
+  } finally {
+    postingNow.delete(id);
+  }
 }
 
-/** Drop a draft without posting it. It is not read again from the phone. */
-export function discardPcDraft(companyId: string, id: string): void {
-  markHandled(companyId, id);
+/** Discard a draft without posting it. The record is kept in the cloud, so it does not come back. */
+export async function discardPcDraft(companyId: string, id: string): Promise<void> {
+  if (postingNow.has(id)) throw new Error("This voucher is being posted. Wait for it to finish.");
+  let ctx: Awaited<ReturnType<typeof pcSyncContext>>;
+  let st: DraftStateFile;
+  try {
+    ctx = await pcSyncContext(companyId);
+    st = await readDraftState(ctx.folder, ctx.key, companyId);
+  } catch {
+    throw new Error("Could not reach your cloud folder. The draft stays in the list until you try again.");
+  }
+  if (st.handled[id]?.state === "posted") {
+    removePcDraft(companyId, id);
+    return;
+  }
+  if (st.handled[id]?.state !== "discarded") {
+    st.handled[id] = { state: "discarded", at: new Date().toISOString() };
+    try {
+      await writeDraftState(ctx.folder, ctx.key, companyId, st);
+    } catch {
+      throw new Error("Could not reach your cloud folder. The draft stays in the list until you try again.");
+    }
+  }
+  removePcDraft(companyId, id);
 }
