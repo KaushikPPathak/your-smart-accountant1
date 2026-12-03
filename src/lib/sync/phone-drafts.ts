@@ -37,6 +37,7 @@ import { getOrCreateDeviceId, getSyncProvider, syncFolderFor } from "@/lib/sync/
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { newId } from "@/lib/utils/sys-utils";
+import { draftIdsInBooks, voucherForDraft } from "@/lib/sync/draft-books";
 import {
   runEntryVoucherCreate,
   runItemVoucherCreate,
@@ -139,6 +140,7 @@ export async function receiveDraftBatches(
   state: SyncState,
   pending: VoucherDraft[],
   finishedIds: string[],
+  persist?: (drafts: VoucherDraft[], next: SyncState) => Promise<void>,
 ): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState }> {
   const names = await folder.list("outbox-");
   const start = startFromEarliest(names, state, readerId);
@@ -163,7 +165,15 @@ export async function receiveDraftBatches(
         added++;
       }
     },
-    { skipUnreadable: true, onSkipped: () => skipped++ },
+    {
+      skipUnreadable: true,
+      onSkipped: () => skipped++,
+      // Save what was received before any batch is acknowledged.
+      persist: async (st) => {
+        for (const id of finishedIds) byId.delete(id);
+        await persist?.([...byId.values()], st);
+      },
+    },
   );
   for (const id of finishedIds) byId.delete(id);
   return { drafts: [...byId.values()], added, skipped, state: next };
@@ -427,16 +437,37 @@ export async function receivePhoneDrafts(companyId: string): Promise<{ added: nu
     readJson<SyncState>(PC_INBOX(companyId), { lastApplied: {} }),
     [...before.values()],
     [...finished, ...legacy],
+    async (drafts, next) => {
+      // A draft already in the books was posted: record that before anything is acknowledged.
+      const cur = await readDraftState(folder, key, companyId);
+      const inBooks = await draftIdsInBooks(companyId);
+      const now = new Date().toISOString();
+      let changed = false;
+      for (const d of drafts) {
+        if (inBooks.has(d.id) && cur.handled[d.id]?.state !== "posted") {
+          cur.handled[d.id] = { state: "posted", at: now };
+          changed = true;
+        }
+      }
+      if (changed) await writeDraftState(folder, key, companyId, cur);
+      const open = drafts.filter((d) => !inBooks.has(d.id));
+      savePcDrafts(
+        companyId,
+        open.map((d): PcDraft => ({
+          ...d,
+          interrupted: cur.handled[d.id]?.state === "posting" && !postingNow.has(d.id),
+          lastError: before.get(d.id)?.lastError,
+        })),
+      );
+      writeJson(PC_INBOX(companyId), next);
+    },
   );
-  savePcDrafts(
-    companyId,
-    result.drafts.map((d): PcDraft => {
-      const interrupted = st.handled[d.id]?.state === "posting" && !postingNow.has(d.id);
-      return { ...d, interrupted, lastError: before.get(d.id)?.lastError };
-    }),
-  );
-  writeJson(PC_INBOX(companyId), result.state);
   return { added: result.added, skipped: result.skipped };
+}
+
+/** Drafts whose post was started and never finished. They need a decision. */
+export function interruptedCount(companyId: string): number {
+  return listPcDrafts(companyId).filter((d) => d.interrupted).length;
 }
 
 function setPcDraftError(companyId: string, id: string, message: string): void {
@@ -453,7 +484,11 @@ function removePcDraft(companyId: string, id: string): void {
  * stops during a post, the draft is shown as interrupted and is not posted
  * again until the user confirms with force.
  */
-export async function postPcDraft(companyId: string, id: string, opts: { force?: boolean } = {}): Promise<void> {
+export async function postPcDraft(
+  companyId: string,
+  id: string,
+  opts: { force?: boolean } = {},
+): Promise<"posted" | "already"> {
   const draft = listPcDrafts(companyId).find((d) => d.id === id);
   if (!draft) throw new Error("This draft is no longer in the list. Check for phone drafts again.");
   if (postingNow.has(id)) throw new Error("This voucher is already being posted.");
@@ -468,7 +503,7 @@ export async function postPcDraft(companyId: string, id: string, opts: { force?:
   const plan = planPost(st, id, !!opts.force);
   if (plan === "already") {
     removePcDraft(companyId, id);
-    return;
+    return "already";
   }
   if (plan === "interrupted") {
     throw new Error(
@@ -484,8 +519,18 @@ export async function postPcDraft(companyId: string, id: string, opts: { force?:
       throw new Error(CLOUD_UNREACHABLE);
     }
     try {
-      if (draft.kind === "entry") await runEntryVoucherCreate(draft.snap as unknown as EntryVoucherSnap);
-      else await runItemVoucherCreate(draft.snap as unknown as ItemVoucherSnap);
+      // Look in the books first: a voucher from this draft may already exist
+      // even though the cloud record does not say so.
+      const existing = await voucherForDraft(companyId, id);
+      if (existing) {
+        st.handled[id] = { state: "posted", at: new Date().toISOString() };
+        await writeDraftState(ctx.folder, ctx.key, companyId, st);
+        removePcDraft(companyId, id);
+        return "already";
+      }
+      const witnessed = { ...draft.snap, draftId: id };
+      if (draft.kind === "entry") await runEntryVoucherCreate(witnessed as unknown as EntryVoucherSnap);
+      else await runItemVoucherCreate(witnessed as unknown as ItemVoucherSnap);
     } catch (e) {
       const message = e instanceof Error ? e.message : "The voucher could not be posted.";
       // The voucher was not saved, so release the claim and keep the draft.
@@ -508,6 +553,7 @@ export async function postPcDraft(companyId: string, id: string, opts: { force?:
       );
     }
     removePcDraft(companyId, id);
+    return "posted";
   } finally {
     postingNow.delete(id);
   }

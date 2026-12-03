@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useCompany } from "@/lib/company-context";
+import { nearMatchesInBooks } from "@/lib/sync/draft-books";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { formatINR } from "@/lib/utils/currency-utils";
 import {
@@ -84,6 +85,38 @@ export function PhoneDraftsPanel() {
     }
   };
 
+  const postOne = async (d: PcDraft) => {
+    setBusy(d.id);
+    try {
+      if (d.interrupted) {
+        // Show what is already in the books before the user confirms.
+        const matches = await nearMatchesInBooks(companyId, {
+          voucherDate: String(d.snap.voucherDate ?? ""),
+          totalPaise: draftTotalPaise(d),
+          refNo: String(d.snap.refNo ?? ""),
+        }).catch(() => []);
+        const list = matches.length
+          ? matches
+              .map((m) => `${m.voucher_number ?? "voucher"} · ${m.voucher_date ?? ""} · ${formatINR(Number(m.total_paise ?? 0))}`)
+              .join("\n")
+          : "None found.";
+        const ok = window.confirm(
+          `Post this draft anyway?\n\n${draftLine(d)}\n\nSimilar vouchers already in the books:\n${list}`,
+        );
+        if (!ok) return;
+      }
+      const outcome = await postPcDraft(companyId, d.id, { force: !!d.interrupted });
+      toast.success(
+        outcome === "already" ? "This voucher was already in the books. Marked as posted." : "Voucher added to the books.",
+      );
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(null);
+      reload();
+    }
+  };
+
   if (phone) {
     const waiting = (drafts as PhoneDraft[]).filter((d) => d.status === "waiting").length;
     const unacked = (drafts as PhoneDraft[]).filter((d) => d.status === "sent" && !d.acked).length;
@@ -146,9 +179,7 @@ export function PhoneDraftsPanel() {
                 <Button
                   size="sm"
                   disabled={busy !== null}
-                  onClick={() =>
-                    run(d.id, () => postPcDraft(companyId, d.id, { force: !!d.interrupted }), "Voucher added to the books.")
-                  }
+                  onClick={() => postOne(d)}
                 >
                   {d.interrupted ? "Post anyway" : "Post"}
                 </Button>

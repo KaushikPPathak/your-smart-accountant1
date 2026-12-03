@@ -139,6 +139,12 @@ export interface InboxOptions {
    */
   skipUnreadable?: boolean;
   onSkipped?: (sender: string, batch: number) => void;
+  /**
+   * Runs after every new batch is applied and before any acknowledgement is
+   * written. The caller saves what it applied here. If this throws, nothing is
+   * acknowledged, so the same batches are read again next time.
+   */
+  persist?: (state: SyncState) => Promise<void>;
 }
 
 export async function processInbox(
@@ -190,6 +196,9 @@ export async function processInbox(
       next.lastApplied[sender] = batch;
       expected = batch + 1;
     }
+  }
+  if (opts.persist) await opts.persist(next);
+  for (const sender of bySender.keys()) {
     if (next.lastApplied[sender] !== undefined) {
       await writeEncrypted(folder, key, ackName(readerId, sender), ackAad(companyId, readerId, sender), {
         batch: next.lastApplied[sender],

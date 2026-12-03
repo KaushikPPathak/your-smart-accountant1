@@ -30,7 +30,12 @@ import {
   type SyncProvider,
 } from "@/lib/sync/sync-setup";
 import { PAIRING_TTL_MS, type PairingOffer } from "@/lib/sync/pairing";
-import { reconcilePhoneDrafts, receivePhoneDrafts } from "@/lib/sync/phone-drafts";
+import {
+  DRAFTS_CHANGED,
+  interruptedCount,
+  reconcilePhoneDrafts,
+  receivePhoneDrafts,
+} from "@/lib/sync/phone-drafts";
 
 type Pairing = PairingOffer & { qr: string };
 
@@ -40,6 +45,14 @@ function isProviderConnected(p: SyncProvider): boolean {
 
 export function SyncOneDriveCard() {
   const { activeCompanyId, activeMembership, refresh: refreshCompanies } = useCompany();
+  // Drafts whose post was interrupted need a decision; show the count on this card.
+  const [interrupted, setInterrupted] = useState(0);
+  useEffect(() => {
+    const read = () => setInterrupted(activeCompanyId ? interruptedCount(activeCompanyId) : 0);
+    read();
+    window.addEventListener(DRAFTS_CHANGED, read);
+    return () => window.removeEventListener(DRAFTS_CHANGED, read);
+  }, [activeCompanyId]);
   const [provider, setProviderState] = useState<SyncProvider>("onedrive");
   const [connected, setConnected] = useState<Record<SyncProvider, boolean>>({
     onedrive: false,
@@ -294,6 +307,13 @@ export function SyncOneDriveCard() {
           Your books stay on this computer. Sync sends only encrypted files to your own cloud folder,
           which the app alone can read.
         </p>
+
+        {interrupted > 0 && (
+          <p className="rounded-md border border-amber-500 p-2 text-amber-600">
+            {interrupted} phone draft{interrupted === 1 ? " was" : "s were"} interrupted while being posted. Review
+            them under &quot;Vouchers from phones&quot; below.
+          </p>
+        )}
 
         <div className="space-y-2">
           <div className="font-medium">Cloud for sync</div>

@@ -352,6 +352,7 @@ async function runLocalItemVoucherCreate(snap: ItemVoucherSnap): Promise<{ vouch
         reference_no: snap.refNo || null,
         vendor_invoice_no: snap.voucherType === "purchase" ? snap.refNo || null : null,
         narration: snap.narration || null,
+        source_draft_id: snap.draftId ?? null,
         is_interstate: snap.interstate,
         subtotal_paise: snap.totals.subtotal_paise,
         cgst_paise: snap.totals.cgst_paise,
@@ -437,6 +438,7 @@ async function runLocalEntryVoucherCreate(snap: EntryVoucherSnap): Promise<void>
         party_ledger_id: snap.partyLedgerId,
         reference_no: snap.refNo || null,
         narration: snap.narration || null,
+        source_draft_id: snap.draftId ?? null,
         is_interstate: false,
         subtotal_paise: snap.total,
         cgst_paise: 0,
@@ -605,6 +607,8 @@ export function getVoucherExecutor(key: string): VoucherExecutor | undefined {
 
 export interface ItemVoucherSnap {
   companyId: string;
+  /** The phone draft this voucher was posted from, if any. Kept as a witness. */
+  draftId?: string | null;
   voucherNumber?: string;
   voucherType:
     | "sales"
@@ -672,6 +676,8 @@ export interface ItemVoucherSnap {
 
 export interface EntryVoucherSnap {
   companyId: string;
+  /** The phone draft this voucher was posted from, if any. Kept as a witness. */
+  draftId?: string | null;
   voucherType: "receipt" | "payment" | "journal" | "contra";
   voucherDate: string;
   partyLedgerId: string | null;
