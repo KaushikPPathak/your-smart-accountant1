@@ -35,7 +35,7 @@ import { readVouchers } from "@/lib/offline/cache-read";
 import { findDuplicateInvoice, type InvoiceRow } from "@/lib/invoice-uniqueness";
 import { itemsGoingNegative, loadStockPosition, stockSignFor } from "@/lib/stock-negative-warning";
 import { loadPolicy } from "@/lib/policy-settings";
-import { missingRequirements } from "@/lib/voucher-requirements";
+import { documentRefFor, missingRequirements } from "@/lib/voucher-requirements";
 import { useCompany } from "@/lib/company-context";
 import { FyDatePicker, useDefaultFyDate } from "@/components/ui/fy-date-picker";
 import { formatINR, rupeesToPaise, amountInWords } from "@/lib/utils/currency-utils";
@@ -949,7 +949,7 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
     // 7.3: a supplier bill number (purchase) or an invoice number (sales, notes) is required on the voucher.
     const refMissing = missingRequirements({
       voucherType: snap.voucherType,
-      documentRef: snap.voucherType === "purchase" ? snap.refNo : snap.voucherNumber,
+      documentRef: documentRefFor(snap.voucherType, snap.voucherNumber, snap.refNo),
       expenseSide: snap.voucherType === "purchase",
       // Cost centres are not captured per line on this form yet, so they are not enforced here.
       costCentresEnabled: false,

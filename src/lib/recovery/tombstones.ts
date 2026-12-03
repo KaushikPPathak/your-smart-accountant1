@@ -37,14 +37,11 @@ export async function addTombstone(companyId: string, companyName: string): Prom
   await setMeta(KEY, next);
 }
 
-export async function isTombstoned(companyId: string, companyName?: string | null): Promise<boolean> {
+// Matching is by company ID only. Matching by name hid every company with the
+// same name, so deleting one of two same-named companies made both disappear.
+export async function isTombstoned(companyId: string, _companyName?: string | null): Promise<boolean> {
   const list = await getTombstones();
-  if (list.some((t) => t.companyId === companyId)) return true;
-  if (companyName) {
-    const n = normalizeCompanyName(companyName);
-    if (n && list.some((t) => t.normalizedName === n)) return true;
-  }
-  return false;
+  return list.some((t) => t.companyId === companyId);
 }
 
 export async function filterTombstoned<T extends { id?: string; company_id?: string; name?: string; companies?: { name?: string } }>(
@@ -53,13 +50,9 @@ export async function filterTombstoned<T extends { id?: string; company_id?: str
   const list = await getTombstones();
   if (list.length === 0) return rows;
   const ids = new Set(list.map((t) => t.companyId));
-  const names = new Set(list.map((t) => t.normalizedName).filter(Boolean));
   return rows.filter((r) => {
     const id = String(r.id ?? r.company_id ?? "");
-    if (id && ids.has(id)) return false;
-    const name = normalizeCompanyName(r.name ?? r.companies?.name ?? "");
-    if (name && names.has(name)) return false;
-    return true;
+    return !(id && ids.has(id));
   });
 }
 

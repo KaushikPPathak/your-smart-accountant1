@@ -21,6 +21,16 @@ export interface RequirementInput {
   costCentreId?: string | null;
 }
 
+/**
+ * The document reference the form holds. For purchases it is the supplier's bill
+ * number. For sales and notes it is the invoice number if one is typed, otherwise
+ * the PO / bill number typed in the reference field.
+ */
+export function documentRefFor(voucherType: string, invoiceNumber?: string | null, refNo?: string | null): string {
+  if (voucherType === "purchase") return String(refNo ?? "").trim();
+  return String(invoiceNumber ?? "").trim() || String(refNo ?? "").trim();
+}
+
 const DOCUMENT_REF_TYPES = new Set(["sales", "purchase", "credit_note", "debit_note", "journal"]);
 const INSTRUMENT_TYPES = new Set(["payment", "receipt"]);
 const COST_CENTRE_TYPES = new Set(["purchase", "payment", "journal"]);
