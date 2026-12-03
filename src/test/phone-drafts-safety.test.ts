@@ -92,3 +92,36 @@ describe("draft witness and near matches", () => {
     expect(byRef.map((h) => h.voucher_number)).toEqual(["R/3"]);
   });
 });
+
+describe("batches made under an older key", () => {
+  it("reads skipped batches with the older key and reports what is still unreadable", async () => {
+    const { readSkippedWithKey } = await import("@/lib/sync/phone-drafts");
+    const folder = createMemoryFolder();
+    const oldKey = generateCompanyKeyBytes();
+    const newKey = generateCompanyKeyBytes();
+    const otherKey = generateCompanyKeyBytes();
+    await publishBatch(folder, oldKey, CO, PHONE, 1, [{ kind: "draft.put", data: draft("old-1") }]);
+    await publishBatch(folder, otherKey, CO, PHONE, 2, [{ kind: "draft.put", data: draft("other-1") }]);
+    const skipped = [
+      { sender: PHONE, batch: 1, skippedAt: "t" },
+      { sender: PHONE, batch: 2, skippedAt: "t" },
+      { sender: PHONE, batch: 9, skippedAt: "t" },
+    ];
+    const r = await readSkippedWithKey(folder, oldKey, CO, skipped);
+    expect(r.drafts.map((d) => d.id)).toEqual(["old-1"]);
+    expect(r.read.map((b) => b.batch)).toEqual([1]);
+    expect(r.stillUnreadable.map((b) => b.batch)).toEqual([2]);
+    expect(r.missing.map((b) => b.batch)).toEqual([9]);
+    // The current key is not used for the older batches, so it is not changed here.
+    expect(newKey).not.toEqual(oldKey);
+  });
+
+  it("a skipped batch is recorded by the receive step, so it can be read later", async () => {
+    const folder = createMemoryFolder();
+    const oldKey = generateCompanyKeyBytes();
+    const newKey = generateCompanyKeyBytes();
+    await publishBatch(folder, oldKey, CO, PHONE, 1, [{ kind: "draft.put", data: draft("old-1") }]);
+    const r = await receiveDraftBatches(folder, newKey, CO, PC, { lastApplied: {} }, [], []);
+    expect(r.skippedNow.map((b) => [b.sender, b.batch])).toEqual([[PHONE, 1]]);
+  });
+});

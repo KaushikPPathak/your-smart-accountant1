@@ -27,6 +27,7 @@ import {
   publishBatch,
   readAcksFrom,
   readDraftState,
+  readOutboxBatch,
   writeDraftState,
   type DraftStateFile,
   type SyncEntry,
@@ -38,6 +39,8 @@ import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { newId } from "@/lib/utils/sys-utils";
 import { draftIdsInBooks, voucherForDraft } from "@/lib/sync/draft-books";
+import { parseRecoveryText, recoveryFileName } from "@/lib/sync/recovery-key";
+import { SyncCryptoError } from "@/lib/sync/sync-crypto";
 import {
   runEntryVoucherCreate,
   runItemVoucherCreate,
@@ -140,8 +143,9 @@ export async function receiveDraftBatches(
   state: SyncState,
   pending: VoucherDraft[],
   finishedIds: string[],
-  persist?: (drafts: VoucherDraft[], next: SyncState) => Promise<void>,
-): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState }> {
+  persist?: (drafts: VoucherDraft[], next: SyncState, skippedNow: SkippedBatch[]) => Promise<void>,
+): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState; skippedNow: SkippedBatch[] }> {
+  const skippedNow: SkippedBatch[] = [];
   const names = await folder.list("outbox-");
   const start = startFromEarliest(names, state, readerId);
   const known = new Set<string>([...finishedIds, ...pending.map((d) => d.id)]);
@@ -167,16 +171,19 @@ export async function receiveDraftBatches(
     },
     {
       skipUnreadable: true,
-      onSkipped: () => skipped++,
+      onSkipped: (sender, batch) => {
+        skipped++;
+        skippedNow.push({ sender, batch, skippedAt: new Date().toISOString() });
+      },
       // Save what was received before any batch is acknowledged.
       persist: async (st) => {
         for (const id of finishedIds) byId.delete(id);
-        await persist?.([...byId.values()], st);
+        await persist?.([...byId.values()], st, skippedNow);
       },
     },
   );
   for (const id of finishedIds) byId.delete(id);
-  return { drafts: [...byId.values()], added, skipped, state: next };
+  return { drafts: [...byId.values()], added, skipped, state: next, skippedNow };
 }
 
 export type PostPlan = "post" | "already" | "interrupted";
@@ -250,6 +257,7 @@ const PC_INBOX = (c: string) => `ym_sync_pc_inbox:${c}`;
 const PC_DRAFTS = (c: string) => `ym_sync_pc_drafts:${c}`;
 /** Written by an earlier version; still read so those drafts are not re-added. */
 const PC_FINISHED_LEGACY = (c: string) => `ym_sync_pc_drafts_done:${c}`;
+const PC_SKIPPED = (c: string) => `ym_sync_pc_skipped:${c}`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -428,41 +436,145 @@ export async function receivePhoneDrafts(companyId: string): Promise<{ added: nu
     .filter(([, v]) => v.state === "posted" || v.state === "discarded")
     .map(([id]) => id);
   const legacy = readJson<string[]>(PC_FINISHED_LEGACY(companyId), []);
-  const before = new Map(listPcDrafts(companyId).map((d) => [d.id, d] as const));
   const result = await receiveDraftBatches(
     folder,
     key,
     companyId,
     getOrCreateDeviceId(),
     readJson<SyncState>(PC_INBOX(companyId), { lastApplied: {} }),
-    [...before.values()],
+    listPcDrafts(companyId),
     [...finished, ...legacy],
-    async (drafts, next) => {
-      // A draft already in the books was posted: record that before anything is acknowledged.
-      const cur = await readDraftState(folder, key, companyId);
-      const inBooks = await draftIdsInBooks(companyId);
-      const now = new Date().toISOString();
-      let changed = false;
-      for (const d of drafts) {
-        if (inBooks.has(d.id) && cur.handled[d.id]?.state !== "posted") {
-          cur.handled[d.id] = { state: "posted", at: now };
-          changed = true;
-        }
-      }
-      if (changed) await writeDraftState(folder, key, companyId, cur);
-      const open = drafts.filter((d) => !inBooks.has(d.id));
-      savePcDrafts(
-        companyId,
-        open.map((d): PcDraft => ({
-          ...d,
-          interrupted: cur.handled[d.id]?.state === "posting" && !postingNow.has(d.id),
-          lastError: before.get(d.id)?.lastError,
-        })),
-      );
-      writeJson(PC_INBOX(companyId), next);
+    async (drafts, next, skippedNow) => {
+      await saveIncomingDrafts(companyId, folder, key, drafts, next);
+      if (skippedNow.length) writeJson(PC_SKIPPED(companyId), [...listSkippedBatches(companyId), ...skippedNow]);
     },
   );
   return { added: result.added, skipped: result.skipped };
+}
+
+/**
+ * Save drafts on the PC. A draft already in the books is recorded as posted
+ * in the shared state first; the rest become the review list. Runs before
+ * any batch is acknowledged, so a failure here means nothing is lost.
+ */
+async function saveIncomingDrafts(
+  companyId: string,
+  folder: CloudFolder,
+  key: Uint8Array,
+  drafts: VoucherDraft[],
+  next?: SyncState,
+): Promise<void> {
+  const cur = await readDraftState(folder, key, companyId);
+  const inBooks = await draftIdsInBooks(companyId);
+  const now = new Date().toISOString();
+  let changed = false;
+  for (const d of drafts) {
+    if (inBooks.has(d.id) && cur.handled[d.id]?.state !== "posted") {
+      cur.handled[d.id] = { state: "posted", at: now };
+      changed = true;
+    }
+  }
+  if (changed) await writeDraftState(folder, key, companyId, cur);
+  const lastErrors = new Map(listPcDrafts(companyId).map((d) => [d.id, d.lastError] as const));
+  const open = drafts.filter((d) => !inBooks.has(d.id));
+  savePcDrafts(
+    companyId,
+    open.map((d): PcDraft => ({
+      ...d,
+      interrupted: cur.handled[d.id]?.state === "posting" && !postingNow.has(d.id),
+      lastError: lastErrors.get(d.id),
+    })),
+  );
+  if (next) writeJson(PC_INBOX(companyId), next);
+}
+
+// ---------- Batches made under an older key ----------
+
+export interface SkippedBatch {
+  sender: string;
+  batch: number;
+  skippedAt: string;
+}
+
+export function listSkippedBatches(companyId: string): SkippedBatch[] {
+  return readJson<SkippedBatch[]>(PC_SKIPPED(companyId), []);
+}
+
+/**
+ * Read skipped batches with a given (older) key. Returns the drafts found and
+ * which batches were read, still cannot be read, or are no longer in the folder.
+ */
+export async function readSkippedWithKey(
+  folder: CloudFolder,
+  key: Uint8Array,
+  companyId: string,
+  skipped: SkippedBatch[],
+): Promise<{
+  drafts: VoucherDraft[];
+  read: SkippedBatch[];
+  stillUnreadable: SkippedBatch[];
+  missing: SkippedBatch[];
+}> {
+  const drafts: VoucherDraft[] = [];
+  const read: SkippedBatch[] = [];
+  const stillUnreadable: SkippedBatch[] = [];
+  const missing: SkippedBatch[] = [];
+  for (const b of skipped) {
+    try {
+      const entries = await readOutboxBatch(folder, key, companyId, b.sender, b.batch);
+      if (entries === null) {
+        missing.push(b);
+        continue;
+      }
+      for (const e of entries) {
+        if (e.kind !== DRAFT_ENTRY_KIND) continue;
+        const d = e.data as VoucherDraft | null;
+        if (d && typeof d.id === "string" && d.companyId === companyId) drafts.push(d);
+      }
+      read.push(b);
+    } catch (e) {
+      if (e instanceof SyncCryptoError) stillUnreadable.push(b);
+      else throw e;
+    }
+  }
+  return { drafts, read, stillUnreadable, missing };
+}
+
+/**
+ * Read the skipped batches with the recovery copy of the company key that is
+ * stored in the cloud folder. The PC's current key is not changed, because the
+ * newer batches still need it.
+ */
+export async function recoverSkippedBatches(
+  companyId: string,
+): Promise<{ recovered: number; drafts: number; stillUnreadable: number; missing: number }> {
+  const { key, folder } = await pcSyncContext(companyId);
+  const text = await folder.read(recoveryFileName(companyId));
+  if (text === null) throw new Error("No recovery file is in your cloud folder, so the older batches cannot be read.");
+  const olderKey = parseRecoveryText(text, companyId);
+  const skipped = listSkippedBatches(companyId);
+  const res = await readSkippedWithKey(folder, olderKey, companyId, skipped);
+  const st = await readDraftState(folder, key, companyId);
+  const finished = new Set(
+    Object.entries(st.handled)
+      .filter(([, v]) => v.state === "posted" || v.state === "discarded")
+      .map(([id]) => id),
+  );
+  const merged = new Map(listPcDrafts(companyId).map((d) => [d.id, d as VoucherDraft] as const));
+  for (const d of res.drafts) if (!merged.has(d.id)) merged.set(d.id, d);
+  await saveIncomingDrafts(companyId, folder, key, [...merged.values()].filter((d) => !finished.has(d.id)));
+  // Batches read or gone leave the list; the rest stay for another try.
+  const done = new Set([...res.read, ...res.missing].map((b) => `${b.sender}:${b.batch}`));
+  writeJson(
+    PC_SKIPPED(companyId),
+    skipped.filter((b) => !done.has(`${b.sender}:${b.batch}`)),
+  );
+  return {
+    recovered: res.read.length,
+    drafts: res.drafts.length,
+    stillUnreadable: res.stillUnreadable.length,
+    missing: res.missing.length,
+  };
 }
 
 /** Drafts whose post was started and never finished. They need a decision. */

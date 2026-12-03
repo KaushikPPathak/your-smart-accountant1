@@ -30,6 +30,7 @@ import {
   type SyncProvider,
 } from "@/lib/sync/sync-setup";
 import { PAIRING_TTL_MS, type PairingOffer } from "@/lib/sync/pairing";
+import { SkippedBatchesNotice } from "@/components/settings/SkippedBatchesNotice";
 import {
   DRAFTS_CHANGED,
   interruptedCount,
@@ -307,6 +308,8 @@ export function SyncOneDriveCard() {
           Your books stay on this computer. Sync sends only encrypted files to your own cloud folder,
           which the app alone can read.
         </p>
+
+        <SkippedBatchesNotice />
 
         {interrupted > 0 && (
           <p className="rounded-md border border-amber-500 p-2 text-amber-600">

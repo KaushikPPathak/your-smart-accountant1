@@ -317,6 +317,28 @@ export async function readAcksFrom(
   return out;
 }
 
+/** Read one batch from a sender with the given key; null if the file is gone. */
+export async function readOutboxBatch(
+  folder: CloudFolder,
+  key: Uint8Array,
+  companyId: string,
+  sender: string,
+  batch: number,
+): Promise<SyncEntry[] | null> {
+  checkIds(companyId, sender);
+  const file = await readEncrypted<{ deviceId: string; batch: number; entries: SyncEntry[] }>(
+    folder,
+    key,
+    outboxName(sender, batch),
+    outboxAad(companyId, sender, batch),
+  );
+  if (!file) return null;
+  if (file.deviceId !== sender || file.batch !== batch) {
+    throw new SyncProtocolError(`Batch ${batch} from ${sender} is inconsistent`);
+  }
+  return file.entries;
+}
+
 /** This device's own outbox batches, by batch number. */
 export async function listOwnBatches(folder: CloudFolder, deviceId: string): Promise<{ name: string; batch: number }[]> {
   const out: { name: string; batch: number }[] = [];
