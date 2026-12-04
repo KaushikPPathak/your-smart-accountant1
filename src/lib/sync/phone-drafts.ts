@@ -332,9 +332,25 @@ export async function saveDraftOnPhone(
   return listPhoneDrafts(companyId).some((d) => d.id === draft.id && d.status === "sent");
 }
 
-/** Send every waiting draft. A second call while one is running shares it. */
+/**
+ * Keep sending until no draft is waiting. A send that is already running may
+ * have started before a newer draft was saved, so it is not enough to share it.
+ */
+export async function sendUntilIdle(sendOnce: () => Promise<number>, hasWaiting: () => boolean): Promise<number> {
+  let total = 0;
+  for (;;) {
+    const n = await sendOnce();
+    total += n;
+    if (n === 0 || !hasWaiting()) return total;
+  }
+}
+
+/** Send every waiting draft, including ones saved while a send was running. */
 export function sendPhoneDrafts(companyId: string): Promise<number> {
-  return runOnce(sendsInFlight, companyId, () => doSend(companyId));
+  return sendUntilIdle(
+    () => runOnce(sendsInFlight, companyId, () => doSend(companyId)),
+    () => listPhoneDrafts(companyId).some((d) => d.status === "waiting"),
+  );
 }
 
 async function doSend(companyId: string): Promise<number> {

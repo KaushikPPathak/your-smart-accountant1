@@ -3,7 +3,7 @@ import { createMemoryFolder } from "@/lib/sync/cloud-folder";
 import { generateCompanyKeyBytes } from "@/lib/sync/sync-crypto";
 import { processInbox, publishBatch, type SyncEntry } from "@/lib/sync/sync-protocol";
 import { draftIdsIn, nearMatches } from "@/lib/sync/draft-books";
-import { receiveDraftBatches, type VoucherDraft } from "@/lib/sync/phone-drafts";
+import { receiveDraftBatches, sendUntilIdle, type VoucherDraft } from "@/lib/sync/phone-drafts";
 
 const CO = "co-safety-1";
 const PHONE = "phonedev1";
@@ -123,5 +123,34 @@ describe("batches made under an older key", () => {
     await publishBatch(folder, oldKey, CO, PHONE, 1, [{ kind: "draft.put", data: draft("old-1") }]);
     const r = await receiveDraftBatches(folder, newKey, CO, PC, { lastApplied: {} }, [], []);
     expect(r.skippedNow.map((b) => [b.sender, b.batch])).toEqual([[PHONE, 1]]);
+  });
+});
+
+describe("sending while a send is running", () => {
+  it("sends a draft saved during a running send, in a second round", async () => {
+    let waiting = true;
+    let calls = 0;
+    const total = await sendUntilIdle(
+      async () => {
+        calls++;
+        if (calls === 1) {
+          // A draft is saved while this send runs; it was not part of this round.
+          waiting = true;
+          return 1;
+        }
+        waiting = false;
+        return 1;
+      },
+      () => waiting,
+    );
+    expect(calls).toBe(2);
+    expect(total).toBe(2);
+  });
+
+  it("stops when nothing was sent in a round", async () => {
+    let calls = 0;
+    const total = await sendUntilIdle(async () => { calls++; return 0; }, () => true);
+    expect(calls).toBe(1);
+    expect(total).toBe(0);
   });
 });
