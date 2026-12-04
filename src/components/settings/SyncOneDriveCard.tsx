@@ -36,6 +36,7 @@ import {
   interruptedCount,
   reconcilePhoneDrafts,
   receivePhoneDrafts,
+  sendPhoneDrafts,
 } from "@/lib/sync/phone-drafts";
 
 type Pairing = PairingOffer & { qr: string };
@@ -256,13 +257,18 @@ export function SyncOneDriveCard() {
           </div>
           {activeCompanyId && pairedCompanyIds().includes(activeCompanyId) ? (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Receives books from the PC</span>
+              <span className="text-muted-foreground">Books from the PC; vouchers you saved here go to the PC</span>
               <Button
                 size="sm"
                 disabled={busy !== null || !isPairedConnected}
                 onClick={async () => {
                   setBusy("now");
                   try {
+                    // Send vouchers saved on this phone that have not gone yet.
+                    await sendPhoneDrafts(activeCompanyId).catch((e) => {
+                      toast.error(`Vouchers could not be sent to the PC: ${e instanceof Error ? e.message : String(e)}`);
+                      return 0;
+                    });
                     const r = await syncNowPhone(activeCompanyId);
                     // Update which phone drafts the PC has received or finished.
                     await reconcilePhoneDrafts(activeCompanyId).catch((e) => {
@@ -295,7 +301,7 @@ export function SyncOneDriveCard() {
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            Sending phone entries to the PC is not built yet, so for now this phone only receives.
+            Sales bills and receipts saved on this phone are sent to the PC automatically. Sync now sends any that are still waiting and receives the latest books. The status of each voucher is listed under "Vouchers from this phone" in Settings.
           </p>
         </CardContent>
       </Card>
