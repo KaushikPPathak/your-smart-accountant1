@@ -107,6 +107,11 @@ export async function syncNowPhone(companyId: string): Promise<PhoneSyncResult> 
     throw e;
   }
   savePhoneState(companyId, next);
+  // New ledgers and items are in the local tables now. Tell the open screens to
+  // reload their lists; otherwise sales and purchase forms keep the old, empty list.
+  if (received > 0 && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("ym:local-data-restored"));
+  }
   return { entriesReceived: received, provider };
 }
 
