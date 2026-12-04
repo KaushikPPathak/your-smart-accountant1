@@ -1,0 +1,71 @@
+// Moves phone drafts without any button press.
+// - Phone: a sales bill saved on the phone is sent at once. Anything still waiting
+//   (offline at the time) is sent again when the network returns and every minute.
+// - PC: every minute, and when the network returns, reads new drafts from the
+//   phones for each company whose sync is on.
+
+import { toast } from "sonner";
+import { isAndroidTauri } from "@/lib/native-bridge";
+import { isSyncOn } from "@/lib/sync/sync-setup";
+import {
+  DRAFTS_CHANGED,
+  listPhoneDrafts,
+  receivePhoneDrafts,
+  reconcilePhoneDrafts,
+  sendPhoneDrafts,
+} from "@/lib/sync/phone-drafts";
+
+export const AUTO_INTERVAL_MS = 60_000;
+const PHONE_DRAFTS_PREFIX = "ym_sync_phone_drafts:";
+const SYNC_ON_PREFIX = "ym_sync_on:";
+
+/** The company IDs stored under a key prefix, e.g. "ym_sync_on:<companyId>". */
+export function idsFromKeys(keys: string[], prefix: string): string[] {
+  return keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)).filter(Boolean);
+}
+
+function allKeys(): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k) out.push(k);
+  }
+  return out;
+}
+
+let started = false;
+let running = false;
+
+async function tick(): Promise<void> {
+  if (running) return;
+  running = true;
+  try {
+    if (isAndroidTauri()) {
+      for (const companyId of idsFromKeys(allKeys(), PHONE_DRAFTS_PREFIX)) {
+        if (listPhoneDrafts(companyId).length === 0) continue;
+        await sendPhoneDrafts(companyId).catch(() => 0);
+        await reconcilePhoneDrafts(companyId).catch(() => 0);
+      }
+    } else {
+      for (const companyId of idsFromKeys(allKeys(), SYNC_ON_PREFIX)) {
+        if (!isSyncOn(companyId)) continue;
+        const r = await receivePhoneDrafts(companyId).catch(() => null);
+        if (r && r.added > 0) {
+          toast.success(`${r.added} new voucher${r.added === 1 ? "" : "s"} from the phone to review.`);
+        }
+      }
+    }
+  } finally {
+    running = false;
+    window.dispatchEvent(new Event(DRAFTS_CHANGED));
+  }
+}
+
+/** Start the automatic loop once for the app. Safe to call again. */
+export function startDraftAutoSync(): void {
+  if (started || typeof window === "undefined") return;
+  started = true;
+  void tick();
+  window.setInterval(() => void tick(), AUTO_INTERVAL_MS);
+  window.addEventListener("online", () => void tick());
+}

@@ -22,3 +22,11 @@ Money is stored and computed as integer paise everywhere. Rupee amounts are prod
 - Duplicate protection on import is enforced in the import code, not by a database constraint. No unique index exists on voucher number and date.
 - Backup is manual export plus the daily SQLite copy. Copies accumulate on disk; there is no automatic cleanup.
 - Schema changes need a migration for each layer (`src/lib/app-data-migrations.ts` for SQLite, a Dexie version bump for IndexedDB, and Supabase migrations for cloud).
+
+
+## Status update (December 2026): browser store for books
+
+The books are kept in the browser's IndexedDB (Dexie) on each device, as
+approved for the current version. The SQLite system of record described above
+is not used for books yet. Cloud folders carry only encrypted sync packets, as
+set out in ADR 0002. A phone's vouchers are drafts until the PC posts them.

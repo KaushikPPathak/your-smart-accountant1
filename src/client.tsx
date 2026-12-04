@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { getRouter } from "./router";
 import { finishAndroidReturnIfAny } from "./lib/android-oauth-return";
+import { startDraftAutoSync } from "./lib/sync/auto-drafts";
 import { setupAppShellCache } from "./lib/pwa-registration";
 import { checkSchemaVersionOnBoot } from "./lib/offline/schema-version";
 import "./styles.css";
@@ -30,6 +31,9 @@ if (typeof navigator !== "undefined" && navigator.storage?.persist) {
 }
 
 setupAppShellCache();
+
+// Move phone drafts automatically (send on the phone, receive on the PC).
+startDraftAutoSync();
 
 // A cloud provider sent the user back on Android: finish the sign-in first.
 void finishAndroidReturnIfAny().finally(() => {
