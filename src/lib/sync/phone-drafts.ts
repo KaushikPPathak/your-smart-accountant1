@@ -475,7 +475,13 @@ async function receiveDraftsOnce(companyId: string): Promise<{ added: number; sk
   const finished = Object.entries(st.handled)
     .filter(([, v]) => v.state === "posted" || v.state === "discarded")
     .map(([id]) => id);
-  const legacy = readJson<string[]>(PC_FINISHED_LEGACY(companyId), []);
+  // The old list was never checked against the books, so it can hide vouchers
+  // that were never posted. Keep only the drafts that really are in the books;
+  // the rest come back for review. The list is then rewritten with that set.
+  const legacyAll = readJson<string[]>(PC_FINISHED_LEGACY(companyId), []);
+  const inBooks = legacyAll.length ? await draftIdsInBooks(companyId) : new Set<string>();
+  const legacy = legacyAll.filter((id) => inBooks.has(id));
+  if (legacy.length !== legacyAll.length) writeJson(PC_FINISHED_LEGACY(companyId), legacy);
   const result = await receiveDraftBatches(
     folder,
     key,
