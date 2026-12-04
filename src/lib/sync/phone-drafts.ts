@@ -445,7 +445,31 @@ async function pcSyncContext(companyId: string) {
  * Read new drafts from the phones into the PC's review list. Drafts already
  * posted or discarded are never added again, even after local data is cleared.
  */
+export interface DraftCheck {
+  at: string;
+  ok: boolean;
+  error?: string;
+}
+const PC_LAST_CHECK = (c: string) => `ym_sync_pc_last_check:${c}`;
+
+/** The result of the last check for phone vouchers on this PC. */
+export function lastDraftCheck(companyId: string): DraftCheck | null {
+  return readJson<DraftCheck | null>(PC_LAST_CHECK(companyId), null);
+}
+
 export async function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number }> {
+  try {
+    const r = await receiveDraftsOnce(companyId);
+    writeJson(PC_LAST_CHECK(companyId), { at: new Date().toISOString(), ok: true } satisfies DraftCheck);
+    return r;
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    writeJson(PC_LAST_CHECK(companyId), { at: new Date().toISOString(), ok: false, error } satisfies DraftCheck);
+    throw e;
+  }
+}
+
+async function receiveDraftsOnce(companyId: string): Promise<{ added: number; skipped: number }> {
   const { key, folder } = await pcSyncContext(companyId);
   const st = await readDraftState(folder, key, companyId);
   const finished = Object.entries(st.handled)

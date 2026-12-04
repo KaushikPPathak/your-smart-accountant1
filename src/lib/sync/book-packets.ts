@@ -9,6 +9,7 @@ import type { SyncEntry } from "./sync-protocol";
 
 export const BOOK_TABLES = [
   "companies",
+  "voucher_prefs",
   "company_settings",
   "manual_valuations",
   "ledgers",

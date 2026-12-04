@@ -1,3 +1,4 @@
+import { forgetVoucherPrefsCache } from "@/lib/voucher-prefs";
 // Phone side of book sync. Reads the paired company's batches from the cloud
 // the PC chose, and writes the received book rows into this phone's local
 // database. Phone entries (drafts) are not sent yet; that comes next.
@@ -34,9 +35,20 @@ function savePhoneState(companyId: string, state: SyncState): void {
 /** Writes received rows into the phone's local tables. */
 export const phoneBookWriter: BookWriter = {
   async put(table: BookTable, rows: BookRow[]) {
+    if (table === "voucher_prefs") {
+      for (const row of rows) {
+        const companyId = String(row.company_id ?? "");
+        if (!companyId) continue;
+        await db.meta.put({ key: `voucher_prefs:${companyId}`, value: row.value, updated_at: new Date().toISOString() });
+        forgetVoucherPrefsCache(companyId);
+      }
+      return;
+    }
     await db.table(CACHE_TABLE[table]).bulkPut(rows);
   },
   async remove(table: BookTable, ids: string[]) {
+    // Numbering rules are never deleted; the PC always holds the current rule.
+    if (table === "voucher_prefs") return;
     await db.table(CACHE_TABLE[table]).bulkDelete(ids);
   },
 };

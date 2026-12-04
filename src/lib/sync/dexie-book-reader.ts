@@ -11,6 +11,8 @@ export const CACHE_TABLE: Record<BookTable, string> = {
   companies: "cache_companies",
   company_settings: "cache_company_settings",
   manual_valuations: "cache_manual_valuations",
+  // Not a cache table: numbering rules are read from and written to the meta table.
+  voucher_prefs: "meta",
   ledgers: "cache_ledgers",
   items: "cache_items",
   vouchers: "cache_vouchers",
@@ -33,6 +35,11 @@ export function companyRowForSync(row: BookRow): BookRow {
 
 export const dexieBookReader: BookReader = {
   async read(table: BookTable, companyId: string): Promise<BookRow[]> {
+    if (table === "voucher_prefs") {
+      // Numbering rules live in the settings table under one key per company.
+      const row = (await db.meta.get(`voucher_prefs:${companyId}`)) as { value?: unknown } | undefined;
+      return row ? [{ id: "voucher_prefs", company_id: companyId, value: row.value }] : [];
+    }
     const t = (db as unknown as Record<string, { filter: (fn: (r: BookRow) => boolean) => { toArray: () => Promise<BookRow[]> } }>)[CACHE_TABLE[table]];
     if (!t) return [];
     if (table === "companies") {

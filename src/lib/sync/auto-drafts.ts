@@ -36,6 +36,21 @@ function allKeys(): string[] {
 let started = false;
 let running = false;
 
+/** Stops one step from holding the loop forever. */
+const STEP_TIMEOUT_MS = 120_000;
+function bounded<T>(p: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Sync step timed out")), STEP_TIMEOUT_MS);
+  });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+
+function logStepError(step: string, companyId: string, e: unknown): void {
+  // Visible in the developer console; the Sync card shows the PC's last check.
+  console.warn(`[drafts] ${step} failed for ${companyId}:`, e instanceof Error ? e.message : e);
+}
+
 async function tick(): Promise<void> {
   if (running) return;
   running = true;
@@ -43,13 +58,16 @@ async function tick(): Promise<void> {
     if (isAndroidTauri()) {
       for (const companyId of idsFromKeys(allKeys(), PHONE_DRAFTS_PREFIX)) {
         if (listPhoneDrafts(companyId).length === 0) continue;
-        await sendPhoneDrafts(companyId).catch(() => 0);
-        await reconcilePhoneDrafts(companyId).catch(() => 0);
+        await bounded(sendPhoneDrafts(companyId)).catch((e) => logStepError("send", companyId, e));
+        await bounded(reconcilePhoneDrafts(companyId)).catch((e) => logStepError("reconcile", companyId, e));
       }
     } else {
       for (const companyId of idsFromKeys(allKeys(), SYNC_ON_PREFIX)) {
         if (!isSyncOn(companyId)) continue;
-        const r = await receivePhoneDrafts(companyId).catch(() => null);
+        const r = await bounded(receivePhoneDrafts(companyId)).catch((e) => {
+          logStepError("receive", companyId, e);
+          return null;
+        });
         if (r && r.added > 0) {
           toast.success(`${r.added} new voucher${r.added === 1 ? "" : "s"} from the phone to review.`);
         }

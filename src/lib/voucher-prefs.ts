@@ -74,6 +74,12 @@ export async function saveVoucherPrefs(companyId: string, prefs: VoucherPrefs): 
   listeners.forEach((fn) => { try { fn(); } catch { /* noop */ } });
 }
 
+/** Drop the in-memory copy after the rules were changed elsewhere (sync). */
+export function forgetVoucherPrefsCache(companyId: string): void {
+  cache.delete(companyId);
+  listeners.forEach((fn) => { try { fn(); } catch { /* noop */ } });
+}
+
 export function subscribeVoucherPrefs(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);

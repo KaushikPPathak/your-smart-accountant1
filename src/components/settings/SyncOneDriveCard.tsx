@@ -168,7 +168,10 @@ export function SyncOneDriveCard() {
       const store = await appKeyStore();
       const res = await syncNowPc(store, activeCompanyId);
       // Phone drafts arrive in the same step, so one Sync now does everything.
-      const fromPhones = await receivePhoneDrafts(activeCompanyId).catch(() => ({ added: 0, skipped: 0 }));
+      const fromPhones = await receivePhoneDrafts(activeCompanyId).catch((e) => {
+        toast.error(`Vouchers from phones could not be read: ${e instanceof Error ? e.message : String(e)}`);
+        return { added: 0, skipped: 0 };
+      });
       toast.success(
         [
           res.entriesSent === 0
@@ -262,7 +265,10 @@ export function SyncOneDriveCard() {
                   try {
                     const r = await syncNowPhone(activeCompanyId);
                     // Update which phone drafts the PC has received or finished.
-                    await reconcilePhoneDrafts(activeCompanyId).catch(() => 0);
+                    await reconcilePhoneDrafts(activeCompanyId).catch((e) => {
+                      toast.error(`Phone vouchers could not be checked: ${e instanceof Error ? e.message : String(e)}`);
+                      return 0;
+                    });
                     // Reload the company so its synced settings (inventory, FY) apply at once.
                     await refreshCompanies().catch(() => undefined);
                     toast.success(

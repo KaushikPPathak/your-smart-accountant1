@@ -4,7 +4,7 @@ import { companyRowForSync } from "@/lib/sync/dexie-book-reader";
 
 describe("company settings sync", () => {
   it("sends the company row, settings and manual valuations before books", () => {
-    expect(BOOK_TABLES.slice(0, 3)).toEqual(["companies", "company_settings", "manual_valuations"]);
+    expect(BOOK_TABLES.slice(0, 4)).toEqual(["companies", "voucher_prefs", "company_settings", "manual_valuations"]);
   });
 
   it("strips credential-looking fields from the company row", () => {
