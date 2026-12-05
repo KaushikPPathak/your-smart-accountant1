@@ -457,7 +457,25 @@ export function lastDraftCheck(companyId: string): DraftCheck | null {
   return readJson<DraftCheck | null>(PC_LAST_CHECK(companyId), null);
 }
 
-export async function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number }> {
+const receivesInFlight = new Map<string, Promise<{ added: number; skipped: number }>>();
+const RECEIVE_TIMEOUT_MS = 120_000;
+
+/**
+ * One receive at a time per company. The automatic check and Sync now share
+ * this, so they cannot both write the review list at once. A run that hangs
+ * is cut off after two minutes so the next run is never blocked for good.
+ */
+export function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number }> {
+  return runOnce(receivesInFlight, companyId, () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Reading vouchers from the phones took too long. Try Sync now again.")), RECEIVE_TIMEOUT_MS);
+    });
+    return Promise.race([recordedReceive(companyId), limit]).finally(() => clearTimeout(timer));
+  });
+}
+
+async function recordedReceive(companyId: string): Promise<{ added: number; skipped: number }> {
   try {
     const r = await receiveDraftsOnce(companyId);
     writeJson(PC_LAST_CHECK(companyId), { at: new Date().toISOString(), ok: true } satisfies DraftCheck);
