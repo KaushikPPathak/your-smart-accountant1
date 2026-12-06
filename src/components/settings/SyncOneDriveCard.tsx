@@ -37,6 +37,7 @@ import {
   reconcilePhoneDrafts,
   receivePhoneDrafts,
   sendPhoneDrafts,
+  type ReceiveCounts,
 } from "@/lib/sync/phone-drafts";
 
 type Pairing = PairingOffer & { qr: string };
@@ -171,7 +172,7 @@ export function SyncOneDriveCard() {
       // Phone drafts arrive in the same step, so one Sync now does everything.
       const fromPhones = await receivePhoneDrafts(activeCompanyId).catch((e) => {
         toast.error(`Vouchers from phones could not be read: ${e instanceof Error ? e.message : String(e)}`);
-        return { added: 0, skipped: 0 };
+        return { added: 0, skipped: 0 } as { added: number; skipped: number; counts?: ReceiveCounts };
       });
       toast.success(
         [
@@ -180,6 +181,9 @@ export function SyncOneDriveCard() {
             : `Sent ${res.entriesSent} change${res.entriesSent === 1 ? "" : "s"} to ${SYNC_PROVIDER_LABEL[provider]}.`,
           fromPhones.added > 0
             ? `${fromPhones.added} new voucher${fromPhones.added === 1 ? "" : "s"} from the phone to review.`
+            : "",
+          fromPhones.counts && fromPhones.added === 0 && fromPhones.skipped === 0
+            ? `Phone check: ${fromPhones.counts.files} files in the folder, ${fromPhones.counts.otherCompany} voucher(s) for another company, ${fromPhones.counts.alreadyKnown} already on this PC.`
             : "",
           fromPhones.skipped > 0
             ? `${fromPhones.skipped} batch${fromPhones.skipped === 1 ? "" : "es"} from a phone could not be read with this PC's key and were skipped.`

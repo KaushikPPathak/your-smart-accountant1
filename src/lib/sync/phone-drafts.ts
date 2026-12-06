@@ -144,14 +144,17 @@ export async function receiveDraftBatches(
   pending: VoucherDraft[],
   finishedIds: string[],
   persist?: (drafts: VoucherDraft[], next: SyncState, skippedNow: SkippedBatch[]) => Promise<void>,
-): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState; skippedNow: SkippedBatch[] }> {
+): Promise<{ drafts: VoucherDraft[]; added: number; skipped: number; state: SyncState; skippedNow: SkippedBatch[]; counts: ReceiveCounts }> {
   const skippedNow: SkippedBatch[] = [];
   const names = await folder.list("outbox-");
+  const files = names.filter((n) => n.startsWith("outbox-")).length;
   const start = startFromEarliest(names, state, readerId);
   const known = new Set<string>([...finishedIds, ...pending.map((d) => d.id)]);
   const byId = new Map(pending.map((d) => [d.id, d] as const));
   let added = 0;
   let skipped = 0;
+  let otherCompany = 0;
+  let alreadyKnown = 0;
   const next = await processInbox(
     folder,
     key,
@@ -162,8 +165,9 @@ export async function receiveDraftBatches(
       for (const e of entries) {
         if (e.kind !== DRAFT_ENTRY_KIND) continue;
         const d = e.data as VoucherDraft | null;
-        if (!d || typeof d.id !== "string" || d.companyId !== companyId) continue;
-        if (known.has(d.id)) continue;
+        if (!d || typeof d.id !== "string") continue;
+        if (d.companyId !== companyId) { otherCompany++; continue; }
+        if (known.has(d.id)) { alreadyKnown++; continue; }
         known.add(d.id);
         byId.set(d.id, d);
         added++;
@@ -183,7 +187,14 @@ export async function receiveDraftBatches(
     },
   );
   for (const id of finishedIds) byId.delete(id);
-  return { drafts: [...byId.values()], added, skipped, state: next, skippedNow };
+  return {
+    drafts: [...byId.values()],
+    added,
+    skipped,
+    state: next,
+    skippedNow,
+    counts: { files, otherCompany, alreadyKnown },
+  };
 }
 
 export type PostPlan = "post" | "already" | "interrupted";
@@ -445,10 +456,21 @@ async function pcSyncContext(companyId: string) {
  * Read new drafts from the phones into the PC's review list. Drafts already
  * posted or discarded are never added again, even after local data is cleared.
  */
+/** What one receive looked at, so a "nothing new" result can be explained. */
+export interface ReceiveCounts {
+  /** Outbox files in the cloud folder. */
+  files: number;
+  /** Phone vouchers whose company ID is not this PC's company. */
+  otherCompany: number;
+  /** Phone vouchers already on this PC (in the review list or handled). */
+  alreadyKnown: number;
+}
+
 export interface DraftCheck {
   at: string;
   ok: boolean;
   error?: string;
+  counts?: ReceiveCounts;
 }
 const PC_LAST_CHECK = (c: string) => `ym_sync_pc_last_check:${c}`;
 
@@ -457,7 +479,7 @@ export function lastDraftCheck(companyId: string): DraftCheck | null {
   return readJson<DraftCheck | null>(PC_LAST_CHECK(companyId), null);
 }
 
-const receivesInFlight = new Map<string, Promise<{ added: number; skipped: number }>>();
+const receivesInFlight = new Map<string, Promise<{ added: number; skipped: number; counts?: ReceiveCounts }>>();
 const RECEIVE_TIMEOUT_MS = 120_000;
 
 /**
@@ -465,7 +487,7 @@ const RECEIVE_TIMEOUT_MS = 120_000;
  * this, so they cannot both write the review list at once. A run that hangs
  * is cut off after two minutes so the next run is never blocked for good.
  */
-export function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number }> {
+export function receivePhoneDrafts(companyId: string): Promise<{ added: number; skipped: number; counts?: ReceiveCounts }> {
   return runOnce(receivesInFlight, companyId, () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_, reject) => {
@@ -475,10 +497,10 @@ export function receivePhoneDrafts(companyId: string): Promise<{ added: number; 
   });
 }
 
-async function recordedReceive(companyId: string): Promise<{ added: number; skipped: number }> {
+async function recordedReceive(companyId: string): Promise<{ added: number; skipped: number; counts?: ReceiveCounts }> {
   try {
     const r = await receiveDraftsOnce(companyId);
-    writeJson(PC_LAST_CHECK(companyId), { at: new Date().toISOString(), ok: true } satisfies DraftCheck);
+    writeJson(PC_LAST_CHECK(companyId), { at: new Date().toISOString(), ok: true, counts: r.counts } satisfies DraftCheck);
     return r;
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -487,7 +509,7 @@ async function recordedReceive(companyId: string): Promise<{ added: number; skip
   }
 }
 
-async function receiveDraftsOnce(companyId: string): Promise<{ added: number; skipped: number }> {
+async function receiveDraftsOnce(companyId: string): Promise<{ added: number; skipped: number; counts: ReceiveCounts }> {
   const { key, folder } = await pcSyncContext(companyId);
   const st = await readDraftState(folder, key, companyId);
   const finished = Object.entries(st.handled)
@@ -513,7 +535,7 @@ async function receiveDraftsOnce(companyId: string): Promise<{ added: number; sk
       if (skippedNow.length) writeJson(PC_SKIPPED(companyId), [...listSkippedBatches(companyId), ...skippedNow]);
     },
   );
-  return { added: result.added, skipped: result.skipped };
+  return { added: result.added, skipped: result.skipped, counts: result.counts };
 }
 
 /**
