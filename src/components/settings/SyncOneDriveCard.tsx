@@ -37,6 +37,7 @@ import {
   reconcilePhoneDrafts,
   receivePhoneDrafts,
   sendPhoneDrafts,
+  rereadPhoneBatches,
   type ReceiveCounts,
 } from "@/lib/sync/phone-drafts";
 
@@ -402,6 +403,31 @@ export function SyncOneDriveCard() {
               <Button size="sm" onClick={onSyncNow} disabled={busy !== null}>
                 {busy === "now" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Sync now
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy !== null}
+                onClick={async () => {
+                  setBusy("reread");
+                  try {
+                    if (!activeCompanyId) return;
+                    const r = await rereadPhoneBatches(activeCompanyId);
+                    const c = r.counts;
+                    toast.success(
+                      c
+                        ? `Read phone batches again: ${r.added} new voucher(s), ${c.alreadyKnown} already here, ${c.otherCompany} for another company, ${r.skipped} skipped.`
+                        : `Read phone batches again: ${r.added} new voucher(s).`,
+                    );
+                  } catch (e) {
+                    toast.error(`Phone batches could not be read again: ${e instanceof Error ? e.message : String(e)}`);
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                {busy === "reread" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Read phone vouchers again
               </Button>
             </div>
           </div>

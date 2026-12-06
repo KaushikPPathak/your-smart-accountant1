@@ -479,6 +479,15 @@ export function lastDraftCheck(companyId: string): DraftCheck | null {
   return readJson<DraftCheck | null>(PC_LAST_CHECK(companyId), null);
 }
 
+/**
+ * Read every phone batch again from the first one. Safe to repeat: drafts that
+ * are posted, discarded or already in the books are not added twice.
+ */
+export async function rereadPhoneBatches(companyId: string): Promise<{ added: number; skipped: number; counts?: ReceiveCounts }> {
+  writeJson(PC_INBOX(companyId), { lastApplied: {} });
+  return receivePhoneDrafts(companyId);
+}
+
 const receivesInFlight = new Map<string, Promise<{ added: number; skipped: number; counts?: ReceiveCounts }>>();
 const RECEIVE_TIMEOUT_MS = 120_000;
 
