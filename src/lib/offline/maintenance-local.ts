@@ -5,6 +5,7 @@
 //   - environment       (database, ledgers, cash/bank, settings, browser, libs, backup age)
 import { offlineDb as db } from "@/lib/offline/db";
 import { readVouchers, readVoucherEntriesForCompany } from "@/lib/offline/cache-read";
+import { financialYearOf } from "@/lib/invoice-uniqueness";
 
 export type CheckStatus = "ok" | "warn" | "error";
 
@@ -97,23 +98,35 @@ async function integrityCheck(companyId: string): Promise<IntegrityResult> {
   return { checkedVouchers: live.length, unbalanced, orphanEntries, linesOnDeletedVouchers, emptyVouchers };
 }
 
-/** Same voucher number used twice within one voucher type (live vouchers only). */
+/**
+ * Same voucher number used twice within one voucher type and financial year
+ * (live vouchers only). Numbers that repeat across years are expected when
+ * numbering restarts each year, so they are not reported.
+ */
 async function numberingCheck(companyId: string): Promise<NumberingResult[]> {
   const live = (await readVouchers(companyId)) as any[];
-  const byType = new Map<string, Map<string, number>>();
+  // type -> financial year -> number -> count
+  const byType = new Map<string, Map<string, Map<string, number>>>();
+  const countByType = new Map<string, number>();
   for (const v of live) {
     const type = String(v.voucher_type ?? "");
     const num = String(v.voucher_number ?? "").trim();
+    countByType.set(type, (countByType.get(type) ?? 0) + 1);
     if (!num) continue;
-    const m = byType.get(type) ?? new Map<string, number>();
+    const fy = v.voucher_date ? financialYearOf(String(v.voucher_date)) : "";
+    const byFy = byType.get(type) ?? new Map<string, Map<string, number>>();
+    const m = byFy.get(fy) ?? new Map<string, number>();
     m.set(num, (m.get(num) ?? 0) + 1);
-    byType.set(type, m);
+    byFy.set(fy, m);
+    byType.set(type, byFy);
   }
-  return [...byType.entries()].map(([voucherType, m]) => ({
-    voucherType,
-    count: [...m.values()].reduce((a, b) => a + b, 0),
-    duplicates: [...m.entries()].filter(([, n]) => n > 1).map(([num]) => num),
-  }));
+  return [...countByType.entries()].map(([voucherType, count]) => {
+    const dups = new Set<string>();
+    for (const m of byType.get(voucherType)?.values() ?? []) {
+      for (const [num, n] of m) if (n > 1) dups.add(num);
+    }
+    return { voucherType, count, duplicates: [...dups] };
+  });
 }
 
 async function environmentChecks(companyId: string | null): Promise<MaintenanceCheck[]> {
