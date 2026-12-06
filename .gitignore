@@ -42,3 +42,9 @@ src-tauri/target/
 .env.*
 !.env.example
 src-tauri/target/
+
+# Android signing keys must never be committed
+*.jks
+*.keystore
+*.p12
+keystore.properties
