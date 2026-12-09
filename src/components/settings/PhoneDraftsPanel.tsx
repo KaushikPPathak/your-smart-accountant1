@@ -33,10 +33,15 @@ function draftTotalPaise(d: AnyDraft): number {
   return Number(totals?.total_paise ?? 0);
 }
 
-function draftLine(d: AnyDraft): string {
+function draftLine(d: AnyDraft, provisional = false): string {
   const type = String(d.snap.voucherType ?? "voucher").replace(/_/g, " ");
   const date = String(d.snap.voucherDate ?? "");
-  const ref = d.snap.refNo ? ` · ref ${String(d.snap.refNo)}` : "";
+  // A phone draft's number is only a provisional reference until the PC posts it.
+  const ref = d.snap.refNo
+    ? provisional
+      ? ` · DRAFT-${String(d.snap.refNo)}`
+      : ` · ref ${String(d.snap.refNo)}`
+    : "";
   return `${type} · ${date}${ref} · ${formatINR(draftTotalPaise(d))}`;
 }
 
@@ -135,7 +140,7 @@ export function PhoneDraftsPanel() {
           )}
           {(drafts as PhoneDraft[]).map((d) => (
             <div key={d.id} className="border-t pt-2 text-sm">
-              <div>{draftLine(d)}</div>
+              <div>{draftLine(d, true)}</div>
               <div className="text-muted-foreground">{phoneStatus(d)}</div>
             </div>
           ))}
