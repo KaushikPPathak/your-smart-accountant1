@@ -44,12 +44,14 @@ export function NextVoucherNumberCard({ companyId, voucherType, refreshKey = 0, 
 
         if (isLocalOnlyMode()) {
           const rows = await readVouchers(companyId, { voucher_type: voucherType });
+          const { pendingPhoneVoucherNumbers } = await import("@/lib/sync/phone-drafts");
+          const inBooks = (rows ?? []).map((r: { voucher_number?: unknown; voucher_date?: unknown }) => ({
+            voucher_number: String(r.voucher_number ?? ""),
+            voucher_date: String(r.voucher_date ?? date),
+          }));
           const peek = nextVoucherNumberFor(
             rule,
-            (rows ?? []).map((r: { voucher_number?: unknown; voucher_date?: unknown }) => ({
-              voucher_number: String(r.voucher_number ?? ""),
-              voucher_date: String(r.voucher_date ?? date),
-            })),
+            [...inBooks, ...pendingPhoneVoucherNumbers(companyId, voucherType)],
             date,
           );
           if (!cancelled) setNext(peek);

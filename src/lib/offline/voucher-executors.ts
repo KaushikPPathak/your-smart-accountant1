@@ -131,14 +131,12 @@ export async function nextLocalVoucherNumber(
     ]);
     const prefs = await loadVoucherPrefs(companyId);
     const rule = ruleFor(prefs, voucherType);
-    return nextVoucherNumberFor(
-      rule,
-      (rows as Array<{ voucher_number?: unknown; voucher_date?: unknown }>).map((r) => ({
-        voucher_number: String(r.voucher_number ?? ""),
-        voucher_date: String(r.voucher_date ?? date),
-      })),
-      date,
-    );
+    const { pendingPhoneVoucherNumbers } = await import("@/lib/sync/phone-drafts");
+    const inBooks = (rows as Array<{ voucher_number?: unknown; voucher_date?: unknown }>).map((r) => ({
+      voucher_number: String(r.voucher_number ?? ""),
+      voucher_date: String(r.voucher_date ?? date),
+    }));
+    return nextVoucherNumberFor(rule, [...inBooks, ...pendingPhoneVoucherNumbers(companyId, voucherType)], date);
   } catch {
     /* fall through to the plain serial below */
   }

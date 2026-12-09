@@ -300,6 +300,23 @@ export function listPhoneDrafts(companyId: string): PhoneDraft[] {
   return readJson<PhoneDraft[]>(PHONE_DRAFTS(companyId), []);
 }
 
+/**
+ * Numbers already given to this phone's unsent drafts of one voucher type.
+ * They are not in the books yet, so the next-number calculation must count
+ * them, or two drafts can be given the same number.
+ */
+export function pendingPhoneVoucherNumbers(
+  companyId: string,
+  voucherType: string,
+): Array<{ voucher_number: string; voucher_date: string }> {
+  return listPhoneDrafts(companyId)
+    .filter((d) => d.snap.voucherType === voucherType && typeof d.snap.voucherNumber === "string" && d.snap.voucherNumber)
+    .map((d) => ({
+      voucher_number: String(d.snap.voucherNumber),
+      voucher_date: String(d.snap.voucherDate ?? ""),
+    }));
+}
+
 function savePhoneDrafts(companyId: string, list: PhoneDraft[]): void {
   writeJson(PHONE_DRAFTS(companyId), list);
 }
