@@ -42,7 +42,8 @@ function draftLine(d: AnyDraft): string {
 
 function phoneStatus(d: PhoneDraft): string {
   if (d.status === "waiting") return "Waiting to send";
-  return d.acked ? "On the PC, waiting for review" : "Sent, not yet received by the PC";
+  // Not acknowledged yet: the phone keeps retrying until the PC confirms receipt.
+  return d.acked ? "On the PC, waiting for review" : "Waiting to reach the PC (will retry)";
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
