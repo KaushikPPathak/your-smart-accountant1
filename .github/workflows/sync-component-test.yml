@@ -35,3 +35,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-targets
+
+      - name: Build the PC sync program
+        run: cargo build --bin accounting-sync

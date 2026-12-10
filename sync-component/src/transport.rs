@@ -153,14 +153,19 @@ pub struct PcNode {
 struct PcContext {
     identity: Identity,
     peers: Arc<Peers>,
-    store: Mutex<Store>,
+    store: Arc<Mutex<Store>>,
 }
 
 impl PcNode {
     pub fn bind(identity: Identity, peers: Peers, store: Store, addr: SocketAddr) -> Result<PcNode, TransportError> {
         let peers = Arc::new(peers);
         let endpoint = Endpoint::server(server_config(&identity, peers.clone())?, addr).map_err(setup)?;
-        Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Mutex::new(store) }) })
+        Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)) }) })
+    }
+
+    /// The store, shared with the local command channel.
+    pub fn shared_store(&self) -> Arc<Mutex<Store>> {
+        self.ctx.store.clone()
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {

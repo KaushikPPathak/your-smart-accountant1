@@ -16,6 +16,7 @@ pub mod outbox;
 #[cfg(windows)]
 pub mod pipe;
 pub mod protocol;
+pub mod service;
 pub mod store;
 pub mod transport;
 pub mod voucher_state;

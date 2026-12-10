@@ -6,7 +6,7 @@
 //! device id, so a device can only be reached and can only send as itself.
 
 use crate::protocol::{sha256, Signer, Verifier};
-use ring::signature::{Ed25519KeyPair, UnparsedPublicKey, ED25519};
+use ring::signature::{Ed25519KeyPair, KeyPair as _, UnparsedPublicKey, ED25519};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, PrivateKeyDer};
 use std::collections::HashMap;
 
@@ -82,5 +82,38 @@ impl Verifier for Peers {
             Some(key) => UnparsedPublicKey::new(&ED25519, key).verify(message, signature).is_ok(),
             None => false,
         }
+    }
+}
+
+impl Identity {
+    /// Rebuild an identity from its stored certificate and PKCS#8 key.
+    pub fn from_parts(cert_der: Vec<u8>, pkcs8: Vec<u8>) -> Result<Identity, String> {
+        let key = Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| "stored identity key is invalid".to_string())?;
+        Ok(Identity {
+            device_id: device_id_of(&cert_der),
+            public_key: key.public_key().as_ref().to_vec(),
+            cert_der,
+            pkcs8,
+        })
+    }
+
+    pub fn pkcs8(&self) -> &[u8] {
+        &self.pkcs8
+    }
+}
+
+impl Peers {
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn entries(&self) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<(String, Vec<u8>)> = self.keys.iter().map(|(k, p)| (k.clone(), p.clone())).collect();
+        v.sort();
+        v
     }
 }
