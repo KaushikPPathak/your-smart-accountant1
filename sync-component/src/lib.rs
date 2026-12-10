@@ -6,10 +6,15 @@
 pub mod autostart;
 pub mod cbor;
 pub mod decisions;
+#[cfg(windows)]
+pub mod dpapi;
 pub mod firewall;
 pub mod identity;
 pub mod inbox;
+pub mod keystore;
 pub mod outbox;
+#[cfg(windows)]
+pub mod pipe;
 pub mod protocol;
 pub mod store;
 pub mod transport;
