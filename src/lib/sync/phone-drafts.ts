@@ -68,6 +68,8 @@ export interface PhoneDraft extends VoucherDraft {
   sentBatch?: number;
   /** True once the PC has acknowledged the batch that holds this draft. */
   acked?: boolean;
+  /** Set once the PC has posted or discarded the voucher. */
+  finished?: { state: "posted" | "discarded"; at: string; number?: string };
 }
 
 /** A draft on the PC, waiting to be posted. */
@@ -216,17 +218,29 @@ export function planPost(state: DraftStateFile, id: string, force: boolean): Pos
  * discarded) leave the phone. A sent draft is marked acknowledged once the PC
  * has acknowledged its batch.
  */
+/** How long a finished voucher stays on the phone, so its result can be seen. */
+export const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function applyReconcile(
   drafts: PhoneDraft[],
   state: DraftStateFile,
   ackedFor: (batch: number) => boolean,
+  now: number = Date.now(),
 ): { drafts: PhoneDraft[]; removed: number } {
   let removed = 0;
   const out: PhoneDraft[] = [];
   for (const d of drafts) {
     const cur = state.handled[d.id];
     if (cur && (cur.state === "posted" || cur.state === "discarded")) {
-      removed++;
+      const at = Date.parse(cur.at);
+      if (!Number.isNaN(at) && now - at > FINISHED_KEEP_MS) {
+        removed++;
+        continue;
+      }
+      out.push({
+        ...d,
+        finished: { state: cur.state, at: cur.at, number: cur.number },
+      });
       continue;
     }
     if (d.status === "sent") {
@@ -767,7 +781,10 @@ export async function postPcDraft(
       setPcDraftError(companyId, id, message);
       throw new Error(message);
     }
-    st.handled[id] = { state: "posted", at: new Date().toISOString() };
+    // Record the official number so the phone can show it.
+    const savedVoucher = await voucherForDraft(companyId, id).catch(() => null);
+    const number = savedVoucher?.voucher_number ? String(savedVoucher.voucher_number) : undefined;
+    st.handled[id] = { state: "posted", at: new Date().toISOString(), number };
     try {
       await writeDraftState(ctx.folder, ctx.key, companyId, st);
     } catch {

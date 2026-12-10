@@ -5,6 +5,7 @@ import { publishBatch, readDraftState, writeDraftState, type SyncState } from "@
 import {
   DRAFTS_PER_BATCH,
   applyReconcile,
+  FINISHED_KEEP_MS,
   planPost,
   purgeFloor,
   receiveDraftBatches,
@@ -180,9 +181,18 @@ describe("phone drafts: acknowledgements and cleanup", () => {
     const acked = applyReconcile(drafts, { handled: {} }, (b) => b <= 1);
     expect(acked.drafts.map((d) => d.acked)).toEqual([true, false]);
 
-    const posted = applyReconcile(drafts, { handled: { a: { state: "posted", at: "t" } } }, () => true);
-    expect(posted.removed).toBe(1);
-    expect(posted.drafts.map((d) => d.id)).toEqual(["b"]);
+    const posted = applyReconcile(drafts, { handled: { a: { state: "posted", at: new Date().toISOString(), number: "68" } } }, () => true);
+    expect(posted.removed).toBe(0);
+    const a = posted.drafts.find((d) => d.id === "a");
+    expect(a?.finished).toMatchObject({ state: "posted", number: "68" });
+  });
+
+  it("a finished voucher leaves the phone after the keep period", () => {
+    const old = new Date(Date.now() - FINISHED_KEEP_MS - 60_000).toISOString();
+    const drafts = [phoneDraft("a", "sent", 1)];
+    const r = applyReconcile(drafts, { handled: { a: { state: "posted", at: old } } }, () => true);
+    expect(r.removed).toBe(1);
+    expect(r.drafts).toEqual([]);
   });
 
   it("own batch files are deleted only below the lowest unfinished draft", () => {
