@@ -99,3 +99,17 @@ fn unknown_and_malformed_commands_get_an_error() {
     let reply = cbor::decode(&garbage).unwrap();
     assert!(matches!(reply, Value::Map(ref m) if field(m, "error") == &Value::Text("BAD_REQUEST".into())));
 }
+
+#[test]
+fn a_newly_paired_phone_is_saved_and_survives_restart() {
+    use sync_component::pairing::PairingIdentity;
+    use sync_component::service::add_paired_phone;
+    let d = dir("addphone");
+    std::fs::create_dir_all(&d.0).unwrap();
+    let phone = PairingIdentity { device_id: "phone-abc".into(), sign_public_key: vec![7u8; 32] };
+    add_paired_phone(&d, &phone).unwrap();
+    add_paired_phone(&d, &phone).unwrap();
+    let loaded = service::load_peers(&d.peers()).unwrap();
+    assert_eq!(loaded.len(), 1, "pairing the same phone twice keeps one entry");
+    assert!(loaded.contains("phone-abc"));
+}

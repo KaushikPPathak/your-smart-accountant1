@@ -1,5 +1,6 @@
 use sync_component::autostart::{self, task_xml};
-use sync_component::firewall::{rule_command, RULE_NAME};
+use sync_component::firewall::{rule_command, rule_commands};
+use sync_component::service::{PAIR_PORT, SYNC_PORT};
 
 #[test]
 fn task_starts_at_user_logon_not_at_boot() {
@@ -21,17 +22,23 @@ fn task_xml_escapes_user_and_path() {
 }
 
 #[test]
-fn firewall_rule_is_private_and_domain_only() {
-    let c = rule_command(r"C:\Program Files\Accounting\sync.exe", 47 * 1000 + 47);
-    assert!(c.contains("-Profile Domain,Private"));
-    assert!(!c.contains("Public"));
-    assert!(c.contains("-Protocol UDP"));
-    assert!(c.contains("-Direction Inbound"));
-    assert!(c.contains(RULE_NAME));
+fn firewall_rules_are_private_and_domain_only_for_both_ports() {
+    let exe = r"C:\Program Files\Accounting\sync.exe";
+    let cmds = rule_commands(exe);
+    assert_eq!(cmds.len(), 2);
+    for c in &cmds {
+        assert!(c.contains("-Profile Domain,Private"));
+        assert!(!c.contains("Public"));
+        assert!(c.contains("-Protocol UDP"));
+        assert!(c.contains("-Direction Inbound"));
+    }
+    assert!(cmds[0].contains(&format!("-LocalPort {SYNC_PORT}")));
+    assert!(cmds[1].contains(&format!("-LocalPort {PAIR_PORT}")));
+    assert_ne!(SYNC_PORT, PAIR_PORT);
 }
 
 #[test]
 fn firewall_rule_quotes_apostrophes_in_path() {
-    let c = rule_command("C:\\Kaushik's Apps\\sync.exe", 4747);
+    let c = rule_command("C:\\Kaushik's Apps\\sync.exe", 4747, "sync");
     assert!(c.contains("'C:\\Kaushik''s Apps\\sync.exe'"));
 }

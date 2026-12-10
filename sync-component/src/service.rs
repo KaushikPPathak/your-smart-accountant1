@@ -142,3 +142,14 @@ fn status(store: &mut Store, peers: &Peers, identity: &Identity) -> Vec<u8> {
     ]))
     .expect("status encodable")
 }
+
+/// UDP port for the pairing connection (`pair_channel.rs`). Separate from the sync port.
+pub const PAIR_PORT: u16 = 47471;
+
+/// Record a phone that has just completed pairing. Replaces any earlier entry for the same device.
+pub fn add_paired_phone(dir: &DataDir, phone: &crate::pairing::PairingIdentity) -> Result<(), String> {
+    let path = dir.peers();
+    let mut peers = load_peers(&path)?;
+    peers.pair(&phone.device_id, &phone.sign_public_key);
+    save_peers(&path, &peers)
+}
