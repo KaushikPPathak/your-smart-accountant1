@@ -3,4 +3,6 @@
 //! Ported from the TypeScript reference in `src/lib/p2p/` of the app. The
 //! rules here must match that reference; both have tests for the same cases.
 
+pub mod cbor;
+pub mod protocol;
 pub mod voucher_state;
