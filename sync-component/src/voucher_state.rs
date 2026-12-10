@@ -54,6 +54,11 @@ impl PostedNumbers {
         self.max().map_or(1, |m| m + 1)
     }
 
+    /// All committed numbers, in ascending order.
+    pub fn numbers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.numbers.iter().copied()
+    }
+
     fn insert(&mut self, n: u64) {
         self.numbers.insert(n);
     }

@@ -5,4 +5,5 @@
 
 pub mod cbor;
 pub mod protocol;
+pub mod store;
 pub mod voucher_state;
