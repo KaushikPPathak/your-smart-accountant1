@@ -7,6 +7,7 @@ pub mod cbor;
 pub mod decisions;
 pub mod identity;
 pub mod inbox;
+pub mod outbox;
 pub mod protocol;
 pub mod store;
 pub mod transport;
