@@ -118,6 +118,20 @@ impl Store {
                  draft_id TEXT NOT NULL,
                  decision TEXT NOT NULL,
                  official_number INTEGER
+             );
+             CREATE TABLE IF NOT EXISTS seen_versions (
+                 draft_id TEXT NOT NULL,
+                 payload_hash BLOB NOT NULL,
+                 msg_id TEXT NOT NULL,
+                 from_seq INTEGER NOT NULL,
+                 to_seq INTEGER NOT NULL,
+                 PRIMARY KEY (draft_id, payload_hash)
+             );
+             CREATE TABLE IF NOT EXISTS seq_state (
+                 device_id TEXT NOT NULL,
+                 epoch_id TEXT NOT NULL,
+                 highest_seq INTEGER NOT NULL,
+                 PRIMARY KEY (device_id, epoch_id)
              );",
         )?;
         Ok(Store { conn })
@@ -163,6 +177,18 @@ impl Store {
     pub fn remove_decision(&self, id: i64) -> Result<(), StoreError> {
         self.conn.execute("DELETE FROM decisions WHERE id = ?1", params![id])?;
         Ok(())
+    }
+
+    /// Run several writes as one transaction. If `f` returns an error, nothing is written.
+    pub fn with_tx<T, E, F>(&mut self, f: F) -> Result<T, E>
+    where
+        E: From<StoreError>,
+        F: FnOnce(&Transaction) -> Result<T, E>,
+    {
+        let tx = self.conn.transaction().map_err(|e| E::from(StoreError::Sqlite(e)))?;
+        let out = f(&tx)?;
+        tx.commit().map_err(|e| E::from(StoreError::Sqlite(e)))?;
+        Ok(out)
     }
 
     /// One posting or review step, as a single transaction. The rule function runs
@@ -261,6 +287,76 @@ fn save_voucher(tx: &Transaction, v: &StoredVoucher) -> Result<(), StoreError> {
             v.draft_id, state_str(v.voucher.state), v.voucher.payload_hash, v.voucher.review_lock_hash,
             v.voucher.review_locked_at.map(|x| x as i64), v.voucher.posting_started_at.map(|x| x as i64),
             v.voucher.awaiting_commit_recovery as i64, v.voucher.official_number.map(|x| x as i64),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Persistent duplicate detection (seen_versions). Returns the original record if
+/// (draft_id, payload_hash) was seen before; otherwise records it and returns None.
+pub fn seen_or_record(
+    tx: &Transaction,
+    draft_id: &str,
+    payload_hash: &[u8; 32],
+    msg_id: &str,
+    from_seq: i64,
+    to_seq: i64,
+) -> Result<Option<(String, i64, i64)>, StoreError> {
+    let existing = tx
+        .query_row(
+            "SELECT msg_id, from_seq, to_seq FROM seen_versions WHERE draft_id = ?1 AND payload_hash = ?2",
+            params![draft_id, &payload_hash[..]],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        )
+        .optional()?;
+    if existing.is_some() {
+        return Ok(existing);
+    }
+    tx.execute(
+        "INSERT INTO seen_versions (draft_id, payload_hash, msg_id, from_seq, to_seq) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![draft_id, &payload_hash[..], msg_id, from_seq, to_seq],
+    )?;
+    Ok(None)
+}
+
+pub fn highest_seq(tx: &Transaction, device_id: &str, epoch_id: &str) -> Result<i64, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT highest_seq FROM seq_state WHERE device_id = ?1 AND epoch_id = ?2",
+            params![device_id, epoch_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+pub fn set_highest_seq(tx: &Transaction, device_id: &str, epoch_id: &str, seq: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO seq_state (device_id, epoch_id, highest_seq) VALUES (?1, ?2, ?3)
+         ON CONFLICT(device_id, epoch_id) DO UPDATE SET highest_seq = MAX(highest_seq, excluded.highest_seq)",
+        params![device_id, epoch_id, seq],
+    )?;
+    Ok(())
+}
+
+pub fn read_voucher(tx: &Transaction, draft_id: &str) -> Result<Option<StoredVoucher>, StoreError> {
+    load_voucher(tx, draft_id)
+}
+
+pub fn write_voucher(tx: &Transaction, v: &StoredVoucher) -> Result<(), StoreError> {
+    save_voucher(tx, v)
+}
+
+pub fn insert_new_voucher(tx: &Transaction, v: &StoredVoucher) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO vouchers (draft_id, device_id, epoch_id, seq, payload, state, payload_hash,
+            review_lock_hash, review_locked_at, posting_started_at, awaiting_commit_recovery, official_number)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            v.draft_id, v.device_id, v.epoch_id, v.seq, v.payload, state_str(v.voucher.state),
+            v.voucher.payload_hash, v.voucher.review_lock_hash, v.voucher.review_locked_at.map(|x| x as i64),
+            v.voucher.posting_started_at.map(|x| x as i64), v.voucher.awaiting_commit_recovery as i64,
+            v.voucher.official_number.map(|x| x as i64),
         ],
     )?;
     Ok(())

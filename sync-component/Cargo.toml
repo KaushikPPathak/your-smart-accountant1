@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
 sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
 
 [lints.rust]
 unsafe_code = "forbid"
