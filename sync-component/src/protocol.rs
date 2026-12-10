@@ -292,3 +292,74 @@ mod tests {
         assert!(matches!(seen.record("draft-A", SeenRecord { payload_hash: [2u8; 32], ..rec }), Recorded::New));
     }
 }
+
+/// Wire form of an envelope (the same map that is signed, without the signature).
+pub fn envelope_to_value(e: &Envelope) -> Value {
+    envelope_body(e)
+}
+
+pub(crate) fn field<'a>(m: &'a [(String, Value)], k: &str) -> Option<&'a Value> {
+    m.iter().find(|(x, _)| x == k).map(|(_, v)| v)
+}
+
+fn text_field(m: &[(String, Value)], k: &str) -> Result<String, ProtocolError> {
+    match field(m, k) {
+        Some(Value::Text(t)) => Ok(t.clone()),
+        _ => perr("WIRE", "missing or non-text field"),
+    }
+}
+
+fn int_field(m: &[(String, Value)], k: &str) -> Result<i64, ProtocolError> {
+    match field(m, k) {
+        Some(Value::Int(i)) => Ok(*i),
+        _ => perr("WIRE", "missing or non-integer field"),
+    }
+}
+
+pub(crate) fn bytes_field(m: &[(String, Value)], k: &str) -> Result<Vec<u8>, ProtocolError> {
+    match field(m, k) {
+        Some(Value::Bytes(b)) => Ok(b.clone()),
+        _ => perr("WIRE", "missing or non-bytes field"),
+    }
+}
+
+pub(crate) fn hash_field(m: &[(String, Value)], k: &str) -> Result<[u8; 32], ProtocolError> {
+    bytes_field(m, k)?.try_into().or_else(|_| perr("WIRE", "hash is not 32 bytes"))
+}
+
+/// Parse an envelope from its wire map. Signature checking happens in `verify_envelope`.
+pub fn envelope_from_value(v: &Value) -> Result<Envelope, ProtocolError> {
+    let m = match v {
+        Value::Map(m) => m,
+        _ => return perr("WIRE", "envelope is not a map"),
+    };
+    Ok(Envelope {
+        v: int_field(m, "v")?,
+        msg_id: text_field(m, "msg_id")?,
+        msg_type: text_field(m, "msg_type")?,
+        device_id: text_field(m, "device_id")?,
+        epoch_id: text_field(m, "epoch_id")?,
+        seq: int_field(m, "seq")?,
+        from_seq: int_field(m, "from_seq")?,
+        to_seq: int_field(m, "to_seq")?,
+        payload: bytes_field(m, "payload")?,
+        payload_hash: hash_field(m, "payload_hash")?,
+        sig_alg: text_field(m, "sig_alg")?,
+    })
+}
+
+/// Parse a receipt from its wire map (the signed body).
+pub fn receipt_from_value(v: &Value) -> Result<Receipt, ProtocolError> {
+    let m = match v {
+        Value::Map(m) => m,
+        _ => return perr("WIRE", "receipt is not a map"),
+    };
+    Ok(Receipt {
+        receipt_id: text_field(m, "receipt_id")?,
+        acked_msg_id: text_field(m, "acked_msg_id")?,
+        acked_hash: hash_field(m, "acked_hash")?,
+        acked_from_seq: int_field(m, "acked_from_seq")?,
+        acked_to_seq: int_field(m, "acked_to_seq")?,
+        receiver_last_contiguous: int_field(m, "receiver_last_contiguous")?,
+    })
+}

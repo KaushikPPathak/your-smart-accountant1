@@ -1,0 +1,144 @@
+//! Loopback tests for the QUIC transport: a PC node and phone clients on 127.0.0.1.
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use sync_component::cbor::Value;
+use sync_component::identity::{Identity, Peers};
+use sync_component::protocol::{build_envelope, Envelope, EnvelopeFields};
+use sync_component::store::Store;
+use sync_component::transport::{PcNode, PhoneClient, TransportError};
+
+const KEY: [u8; 32] = [7u8; 32];
+const LOOPBACK: &str = "127.0.0.1:0";
+
+fn temp_db(name: &str) -> PathBuf {
+    let mut p = std::env::temp_dir();
+    p.push(format!("transport-{}-{}.db", name, std::process::id()));
+    for ext in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", p.display(), ext));
+    }
+    p
+}
+
+fn voucher(signer: &Identity, device_id: &str, msg_id: &str, seq: i64, draft: &str) -> (Envelope, Vec<u8>) {
+    let payload = Value::Map(vec![
+        ("draft_id".into(), Value::Text(draft.into())),
+        ("total_paise".into(), Value::Int(2_950_000)),
+    ]);
+    build_envelope(
+        &EnvelopeFields { msg_id, msg_type: "VOUCHER", device_id, epoch_id: "epoch-1", seq, from_seq: seq, to_seq: seq },
+        &payload,
+        signer,
+    )
+}
+
+struct Pair {
+    pc: Identity,
+    phone: Identity,
+    addr: SocketAddr,
+    phone_client: PhoneClient,
+}
+
+/// Start a PC node with the phone paired on both sides. Returns the PC address.
+async fn start(name: &str) -> Pair {
+    let pc = Identity::generate("pc.test").unwrap();
+    let phone = Identity::generate("phone.test").unwrap();
+    let mut pc_peers = Peers::default();
+    pc_peers.pair_identity(&phone);
+    let mut phone_peers = Peers::default();
+    phone_peers.pair_identity(&pc);
+
+    let store = Store::open(&temp_db(name), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).unwrap();
+    let addr = node.local_addr().unwrap();
+    tokio::spawn(node.run());
+
+    let phone_client = PhoneClient::bind(phone.clone(), phone_peers, LOOPBACK.parse().unwrap()).unwrap();
+    Pair { pc, phone, addr, phone_client }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn voucher_is_received_and_receipt_is_verified() {
+    let p = start("happy").await;
+    let (env, sig) = voucher(&p.phone, &p.phone.device_id, "m-1", 1, "d1");
+    let r = p.phone_client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap();
+    assert_eq!(r.acked_msg_id, "m-1");
+    assert_eq!(r.acked_hash, env.payload_hash);
+    assert_eq!(r.receiver_last_contiguous, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resending_the_same_message_gets_a_fresh_receipt() {
+    let p = start("resend").await;
+    let (env, sig) = voucher(&p.phone, &p.phone.device_id, "m-1", 1, "d1");
+    p.phone_client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap();
+    let again = p.phone_client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap();
+    assert_eq!(again.acked_msg_id, "m-1");
+    assert_eq!(again.receiver_last_contiguous, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unpaired_device_is_refused_at_the_handshake() {
+    let p = start("unpaired").await;
+    let stranger = Identity::generate("stranger.test").unwrap();
+    let mut peers = Peers::default();
+    peers.pair_identity(&p.pc);
+    let client = PhoneClient::bind(stranger.clone(), peers, LOOPBACK.parse().unwrap()).unwrap();
+    let (env, sig) = voucher(&stranger, &stranger.device_id, "m-x", 1, "dx");
+    let err = client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap_err();
+    assert!(matches!(err, TransportError::Connect(_)), "got {err:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tampered_signature_is_refused() {
+    let p = start("tamper").await;
+    let (env, mut sig) = voucher(&p.phone, &p.phone.device_id, "m-1", 1, "d1");
+    sig[0] ^= 0xff;
+    let err = p.phone_client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap_err();
+    match err {
+        TransportError::Refused(reason) => assert_eq!(reason, "SIGNATURE"),
+        other => panic!("expected refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_phone_cannot_send_as_another_device() {
+    // Phone 1 is paired. Its certificate is the one the PC sees, so an envelope
+    // that names phone 1 as device_id must come from phone 1's connection.
+    let pc = Identity::generate("pc.test").unwrap();
+    let phone1 = Identity::generate("phone1.test").unwrap();
+    let phone2 = Identity::generate("phone2.test").unwrap();
+    let mut pc_peers = Peers::default();
+    pc_peers.pair_identity(&phone1);
+    pc_peers.pair_identity(&phone2);
+    let mut phone2_peers = Peers::default();
+    phone2_peers.pair_identity(&pc);
+    let store = Store::open(&temp_db("impersonate"), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).unwrap();
+    let addr = node.local_addr().unwrap();
+    tokio::spawn(node.run());
+
+    let client = PhoneClient::bind(phone2.clone(), phone2_peers, LOOPBACK.parse().unwrap()).unwrap();
+    // Signed by phone 2's key but claiming phone 1's device id.
+    let (env, sig) = voucher(&phone2, &phone1.device_id, "m-evil", 1, "dev");
+    let err = client.send(addr, &pc.device_id, &env, &sig).await.unwrap_err();
+    match err {
+        TransportError::Refused(reason) => assert_eq!(reason, "PEER_MISMATCH"),
+        other => panic!("expected PEER_MISMATCH, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn receipt_from_an_unexpected_pc_is_rejected() {
+    let p = start("wrongpc").await;
+    let (env, sig) = voucher(&p.phone, &p.phone.device_id, "m-1", 1, "d1");
+    let other = Identity::generate("other.test").unwrap();
+    let err = p.phone_client.send(p.addr, &other.device_id, &env, &sig).await.unwrap_err();
+    assert!(matches!(err, TransportError::BadReceipt("PEER")), "got {err:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_reports_its_device_id() {
+    let p = start("devid").await;
+    assert_eq!(p.phone_client.device_id(), p.phone.device_id);
+    let _ = p.phone_client.sign(b"x");
+}

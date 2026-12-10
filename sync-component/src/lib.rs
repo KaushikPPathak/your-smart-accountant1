@@ -5,7 +5,9 @@
 
 pub mod cbor;
 pub mod decisions;
+pub mod identity;
 pub mod inbox;
 pub mod protocol;
 pub mod store;
+pub mod transport;
 pub mod voucher_state;
