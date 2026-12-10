@@ -1,0 +1,37 @@
+name: Sync component tests (Windows)
+
+# Runs the PC sync component's Rust tests on Windows, where the logon task,
+# firewall and named-pipe code will run. Runs on pushes and pull requests that
+# touch the component, and on demand.
+on:
+  push:
+    paths:
+      - "sync-component/**"
+      - ".github/workflows/sync-component-test.yml"
+  pull_request:
+    paths:
+      - "sync-component/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: sync-component
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust (stable + MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry & target
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: sync-component -> target
+
+      - name: Run tests
+        run: cargo test --all-targets
