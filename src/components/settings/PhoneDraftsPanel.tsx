@@ -46,6 +46,10 @@ function draftLine(d: AnyDraft, provisional = false): string {
 }
 
 function phoneStatus(d: PhoneDraft): string {
+  if (d.finished) {
+    if (d.finished.state === "discarded") return "Discarded on the PC";
+    return d.finished.number ? `Posted on the PC as ${d.finished.number}` : "Posted on the PC";
+  }
   if (d.status === "waiting") return "Waiting to send";
   // Not acknowledged yet: the phone keeps retrying until the PC confirms receipt.
   return d.acked ? "On the PC, waiting for review" : "Waiting to reach the PC (will retry)";

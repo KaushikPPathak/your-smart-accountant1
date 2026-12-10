@@ -280,7 +280,8 @@ export type DraftHandledState = "posting" | "posted" | "discarded";
 
 /** One record per draft ID. Written by the PC; read by the phone and the PC. */
 export interface DraftStateFile {
-  handled: Record<string, { state: DraftHandledState; at: string }>;
+  /** number: the official voucher number once the PC has posted it (shown on the phone). */
+  handled: Record<string, { state: DraftHandledState; at: string; number?: string }>;
 }
 
 export async function readDraftState(folder: CloudFolder, key: Uint8Array, companyId: string): Promise<DraftStateFile> {
