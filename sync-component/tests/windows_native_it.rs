@@ -32,3 +32,13 @@ async fn pipe_round_trip() {
     let again = pipe::call(&name, b"xyz").await.unwrap();
     assert_eq!(again, b"zyx".to_vec());
 }
+
+#[test]
+fn pipe_descriptor_grants_only_the_owner() {
+    use sync_component::pipe::OWNER_ONLY_SDDL;
+    // No ACE for Everyone (WD), Authenticated Users (AU), Users (BU) or Administrators (BA).
+    for broad in [";WD)", ";AU)", ";BU)", ";BA)"] {
+        assert!(!OWNER_ONLY_SDDL.contains(broad), "descriptor grants {broad}");
+    }
+    assert!(OWNER_ONLY_SDDL.contains(";;;OW)"));
+}
