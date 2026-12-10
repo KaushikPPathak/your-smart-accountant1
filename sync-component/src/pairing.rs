@@ -52,8 +52,17 @@ pub enum PairingError {
     NotReady,
 }
 
+/// A device as the pairing sees it: its id and Ed25519 signing public key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingIdentity {
+    pub device_id: String,
+    pub sign_public_key: Vec<u8>,
+}
+
 pub struct PairingSession {
     role: Role,
+    identity: PairingIdentity,
+    peer: Option<PairingIdentity>,
     private: Option<EphemeralPrivateKey>,
     public: Vec<u8>,
     shared: Option<Vec<u8>>,
@@ -79,16 +88,31 @@ pub fn sas_words(shared: &[u8], phone_public: &[u8], pc_public: &[u8]) -> [&'sta
     out
 }
 
-fn confirm_message(role: Role) -> Vec<u8> {
-    format!("confirm-{}", role.name()).into_bytes()
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The confirmation message covers both devices, phone first, so swapping a device id or its key fails.
+pub fn confirm_message(role: Role, phone: &PairingIdentity, pc: &PairingIdentity) -> Vec<u8> {
+    format!(
+        "confirm-{}|{}|{}|{}|{}",
+        role.name(),
+        phone.device_id,
+        pc.device_id,
+        hex(&phone.sign_public_key),
+        hex(&pc.sign_public_key)
+    )
+    .into_bytes()
 }
 
 impl PairingSession {
-    pub fn new(role: Role) -> Result<PairingSession, PairingError> {
+    pub fn new(role: Role, identity: PairingIdentity) -> Result<PairingSession, PairingError> {
         let private = EphemeralPrivateKey::generate(&X25519, &SystemRandom::new()).map_err(|_| PairingError::NotReady)?;
         let public = private.compute_public_key().map_err(|_| PairingError::NotReady)?.as_ref().to_vec();
         Ok(PairingSession {
             role,
+            identity,
+            peer: None,
             private: Some(private),
             public,
             shared: None,
@@ -104,7 +128,7 @@ impl PairingSession {
     }
 
     /// Called once the other side's public key is known. Returns the six words to show.
-    pub fn set_peer(&mut self, peer_public: &[u8]) -> Result<[&'static str; 6], PairingError> {
+    pub fn set_peer(&mut self, peer_public: &[u8], peer_identity: PairingIdentity) -> Result<[&'static str; 6], PairingError> {
         if self.aborted {
             return Err(PairingError::NotReady);
         }
@@ -117,6 +141,7 @@ impl PairingSession {
         };
         let words = sas_words(&shared, phone_pub, pc_pub);
         self.shared = Some(shared);
+        self.peer = Some(peer_identity);
         self.words = Some(words);
         Ok(words)
     }
@@ -133,6 +158,15 @@ impl PairingSession {
         }
     }
 
+    /// The two devices in phone-then-PC order.
+    fn ordered(&self) -> Result<(PairingIdentity, PairingIdentity), PairingError> {
+        let peer = self.peer.clone().ok_or(PairingError::NotReady)?;
+        Ok(match self.role {
+            Role::Phone => (self.identity.clone(), peer),
+            Role::Pc => (peer, self.identity.clone()),
+        })
+    }
+
     /// The owner pressed "The codes match". Returns the tag to send to the other side.
     pub fn confirm_local(&mut self) -> Result<Vec<u8>, PairingError> {
         let shared = match (&self.shared, self.aborted) {
@@ -140,8 +174,9 @@ impl PairingSession {
             _ => return Err(PairingError::NotReady),
         };
         self.local_confirmed = true;
+        let (phone, pc) = self.ordered()?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &shared);
-        Ok(hmac::sign(&key, &confirm_message(self.role)).as_ref().to_vec())
+        Ok(hmac::sign(&key, &confirm_message(self.role, &phone, &pc)).as_ref().to_vec())
     }
 
     /// The owner pressed "They don't match". Pairing is aborted.
@@ -155,8 +190,12 @@ impl PairingSession {
             (Some(s), false) => s,
             _ => return false,
         };
+        let (phone, pc) = match self.ordered() {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
         let key = hmac::Key::new(hmac::HMAC_SHA256, shared);
-        if hmac::verify(&key, &confirm_message(self.role.other()), tag).is_err() {
+        if hmac::verify(&key, &confirm_message(self.role.other(), &phone, &pc), tag).is_err() {
             return false;
         }
         self.peer_confirmed = true;

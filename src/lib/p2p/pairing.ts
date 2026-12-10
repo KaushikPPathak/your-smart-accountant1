@@ -52,15 +52,24 @@ export async function sasWords(
   return words;
 }
 
-async function confirmTag(shared: Uint8Array, role: PairingRole): Promise<Uint8Array> {
+export type PairingIdentity = { deviceId: string; signPublicKey: Uint8Array };
+
+function hexOf(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// The tag covers both devices (phone first), so swapping a device id or its key fails.
+async function confirmTag(shared: Uint8Array, role: PairingRole, phone: PairingIdentity, pc: PairingIdentity): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", shared as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const tag = await crypto.subtle.sign("HMAC", key, enc.encode(`confirm-${role}`) as BufferSource);
+  const message = `confirm-${role}|${phone.deviceId}|${pc.deviceId}|${hexOf(phone.signPublicKey)}|${hexOf(pc.signPublicKey)}`;
+  const tag = await crypto.subtle.sign("HMAC", key, enc.encode(message) as BufferSource);
   return new Uint8Array(tag);
 }
 
 export class PairingSession {
   private shared: Uint8Array | null = null;
   private words: string[] | null = null;
+  private peer: PairingIdentity | null = null;
   private localConfirmed = false;
   private peerConfirmed = false;
   private aborted = false;
@@ -68,15 +77,17 @@ export class PairingSession {
   constructor(
     readonly role: PairingRole,
     private readonly own: { secret: Uint8Array; publicKey: Uint8Array },
+    private readonly identity: PairingIdentity,
   ) {}
 
   get publicKey(): Uint8Array {
     return this.own.publicKey;
   }
 
-  /** Called once the other side's ephemeral public key is known. */
-  async setPeer(peerPublic: Uint8Array): Promise<string[]> {
+  /** Called once the other side's ephemeral public key and identity are known. */
+  async setPeer(peerPublic: Uint8Array, peerIdentity: PairingIdentity): Promise<string[]> {
     this.shared = x25519.getSharedSecret(this.own.secret, peerPublic);
+    this.peer = peerIdentity;
     const [phonePub, pcPub] = this.role === "phone" ? [this.own.publicKey, peerPublic] : [peerPublic, this.own.publicKey];
     this.words = await sasWords(this.shared, phonePub, pcPub);
     return this.words;
@@ -89,11 +100,17 @@ export class PairingSession {
     return "waiting";
   }
 
+  private ordered(): [PairingIdentity, PairingIdentity] {
+    if (!this.peer) throw new Error("no peer yet");
+    return this.role === "phone" ? [this.identity, this.peer] : [this.peer, this.identity];
+  }
+
   /** The owner tapped "The codes match". Returns the tag to send to the peer. */
   async confirmLocal(): Promise<Uint8Array> {
     if (!this.shared || this.aborted) throw new Error("pairing is not ready to confirm");
     this.localConfirmed = true;
-    return confirmTag(this.shared, this.role);
+    const [phone, pc] = this.ordered();
+    return confirmTag(this.shared, this.role, phone, pc);
   }
 
   /** The owner tapped "They don't match". Pairing is aborted on both sides. */
@@ -101,11 +118,12 @@ export class PairingSession {
     this.aborted = true;
   }
 
-  /** The peer's confirmation tag. Accepted only if it is valid for the peer's role. */
+  /** The peer's confirmation tag. Accepted only if it is valid for the peer's role and these identities. */
   async receivePeerConfirm(tag: Uint8Array): Promise<boolean> {
-    if (!this.shared || this.aborted) return false;
+    if (!this.shared || this.aborted || !this.peer) return false;
     const peerRole: PairingRole = this.role === "phone" ? "pc" : "phone";
-    const expected = await confirmTag(this.shared, peerRole);
+    const [phone, pc] = this.ordered();
+    const expected = await confirmTag(this.shared, peerRole, phone, pc);
     if (!bytesEqual(expected, tag)) return false;
     this.peerConfirmed = true;
     return true;

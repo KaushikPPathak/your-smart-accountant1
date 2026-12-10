@@ -1,5 +1,17 @@
 //! Pairing: parity with the TypeScript reference, and the full flow.
-use sync_component::pairing::{self, PairingError, PairingSession, Role, Status};
+use sync_component::pairing::{self, PairingError, PairingIdentity, PairingSession, Role, Status};
+
+fn ident(name: &str, fill: u8) -> PairingIdentity {
+    PairingIdentity { device_id: name.into(), sign_public_key: vec![fill; 32] }
+}
+
+fn phone_id() -> PairingIdentity {
+    ident("phone-device", 0x01)
+}
+
+fn pc_id() -> PairingIdentity {
+    ident("pc-device", 0x02)
+}
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -34,12 +46,12 @@ fn lookup_proof_matches_the_typescript_reference() {
 }
 
 fn exchange() -> (PairingSession, PairingSession) {
-    let mut phone = PairingSession::new(Role::Phone).unwrap();
-    let mut pc = PairingSession::new(Role::Pc).unwrap();
+    let mut phone = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    let mut pc = PairingSession::new(Role::Pc, pc_id()).unwrap();
     let phone_pub = phone.public_key().to_vec();
     let pc_pub = pc.public_key().to_vec();
-    let pw = phone.set_peer(&pc_pub).unwrap();
-    let cw = pc.set_peer(&phone_pub).unwrap();
+    let pw = phone.set_peer(&pc_pub, pc_id()).unwrap();
+    let cw = pc.set_peer(&phone_pub, phone_id()).unwrap();
     assert_eq!(pw, cw, "both sides must show the same words");
     (phone, pc)
 }
@@ -77,12 +89,12 @@ fn a_side_cannot_confirm_with_its_own_tag() {
 #[test]
 fn a_man_in_the_middle_gets_different_words() {
     // The attacker faces the phone with one key and the PC with another.
-    let mut phone = PairingSession::new(Role::Phone).unwrap();
-    let mut pc = PairingSession::new(Role::Pc).unwrap();
-    let facing_phone = PairingSession::new(Role::Pc).unwrap();
-    let facing_pc = PairingSession::new(Role::Phone).unwrap();
-    let phone_words = phone.set_peer(facing_phone.public_key()).unwrap();
-    let pc_words = pc.set_peer(facing_pc.public_key()).unwrap();
+    let mut phone = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    let mut pc = PairingSession::new(Role::Pc, pc_id()).unwrap();
+    let facing_phone = PairingSession::new(Role::Pc, pc_id()).unwrap();
+    let facing_pc = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    let phone_words = phone.set_peer(facing_phone.public_key(), pc_id()).unwrap();
+    let pc_words = pc.set_peer(facing_pc.public_key(), phone_id()).unwrap();
     assert_ne!(phone_words, pc_words, "substituted keys must show different words");
 }
 
@@ -98,8 +110,8 @@ fn abort_ends_pairing_on_this_side() {
 
 #[test]
 fn zero_public_key_is_refused() {
-    let mut phone = PairingSession::new(Role::Phone).unwrap();
-    assert_eq!(phone.set_peer(&[0u8; 32]), Err(PairingError::BadPeerKey));
+    let mut phone = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    assert_eq!(phone.set_peer(&[0u8; 32], pc_id()), Err(PairingError::BadPeerKey));
 }
 
 #[test]
@@ -108,4 +120,40 @@ fn pairing_token_is_random_and_32_bytes() {
     let b = pairing::issue_pairing_token().unwrap();
     assert_eq!(a.len(), 32);
     assert_ne!(a, b);
+}
+
+#[test]
+fn confirmation_tag_matches_the_reference_for_fixed_inputs() {
+    use sync_component::pairing::confirm_message;
+    let msg = confirm_message(Role::Phone, &phone_id(), &pc_id());
+    assert_eq!(msg, b"confirm-phone|phone-device|pc-device|0101010101010101010101010101010101010101010101010101010101010101|0202020202020202020202020202020202020202020202020202020202020202".to_vec());
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &[0x11u8; 32]);
+    let tag = ring::hmac::sign(&key, &msg);
+    assert_eq!(
+        hex(tag.as_ref()),
+        "1aac0e91982f35877788ed2e80c95c02b5010daf8b3375f30261514bba5db36a"
+    );
+}
+
+#[test]
+fn swapped_device_id_fails_confirmation() {
+    let mut phone = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    let mut pc = PairingSession::new(Role::Pc, pc_id()).unwrap();
+    phone.set_peer(pc.public_key(), pc_id()).unwrap();
+    // The PC believes the phone is a different device, with the same key.
+    pc.set_peer(phone.public_key(), ident("other-phone", 0x01)).unwrap();
+    let phone_tag = phone.confirm_local().unwrap();
+    pc.confirm_local().unwrap();
+    assert!(!pc.receive_peer_confirm(&phone_tag));
+}
+
+#[test]
+fn swapped_signing_key_fails_confirmation() {
+    let mut phone = PairingSession::new(Role::Phone, phone_id()).unwrap();
+    let mut pc = PairingSession::new(Role::Pc, pc_id()).unwrap();
+    phone.set_peer(pc.public_key(), pc_id()).unwrap();
+    pc.set_peer(phone.public_key(), ident("phone-device", 0x09)).unwrap();
+    let phone_tag = phone.confirm_local().unwrap();
+    pc.confirm_local().unwrap();
+    assert!(!pc.receive_peer_confirm(&phone_tag));
 }

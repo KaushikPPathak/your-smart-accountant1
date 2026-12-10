@@ -14,6 +14,7 @@ pub mod identity;
 pub mod inbox;
 pub mod keystore;
 pub mod outbox;
+pub mod pair_channel;
 pub mod pairing;
 #[cfg(windows)]
 pub mod pipe;

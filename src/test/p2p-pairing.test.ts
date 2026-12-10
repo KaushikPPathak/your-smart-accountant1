@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import { wordlist } from "@scure/bip39/wordlists/english";
 import { PairingSession, issuePairingToken, lookupProof, newEphemeralKey, pairRegistrationId, verifyLookupProof } from "@/lib/p2p/pairing";
 
+const phoneId = { deviceId: "phone-device", signPublicKey: new Uint8Array(32).fill(0x01) };
+const pcId = { deviceId: "pc-device", signPublicKey: new Uint8Array(32).fill(0x02) };
+const attackerId = { deviceId: "attacker-device", signPublicKey: new Uint8Array(32).fill(0x03) };
+
 async function pair() {
   const phoneKey = newEphemeralKey();
   const pcKey = newEphemeralKey();
-  const phone = new PairingSession("phone", phoneKey);
-  const pc = new PairingSession("pc", pcKey);
-  const phoneWords = await phone.setPeer(pcKey.publicKey);
-  const pcWords = await pc.setPeer(phoneKey.publicKey);
+  const phone = new PairingSession("phone", phoneKey, phoneId);
+  const pc = new PairingSession("pc", pcKey, pcId);
+  const phoneWords = await phone.setPeer(pcKey.publicKey, pcId);
+  const pcWords = await pc.setPeer(phoneKey.publicKey, phoneId);
   return { phone, pc, phoneWords, pcWords };
 }
 
@@ -24,10 +28,10 @@ describe("pairing words", () => {
     const phoneKey = newEphemeralKey();
     const pcKey = newEphemeralKey();
     const attacker = newEphemeralKey();
-    const phone = new PairingSession("phone", phoneKey);
-    const pc = new PairingSession("pc", pcKey);
-    const phoneWords = await phone.setPeer(attacker.publicKey); // phone sees the attacker's key
-    const pcWords = await pc.setPeer(attacker.publicKey); // PC also sees the attacker's key
+    const phone = new PairingSession("phone", phoneKey, phoneId);
+    const pc = new PairingSession("pc", pcKey, pcId);
+    const phoneWords = await phone.setPeer(attacker.publicKey, attackerId); // phone sees the attacker's key
+    const pcWords = await pc.setPeer(attacker.publicKey, attackerId); // PC also sees the attacker's key
     expect(phoneWords).not.toEqual(pcWords);
   });
 });
@@ -83,5 +87,32 @@ describe("pairing token and lookup proof", () => {
     expect(await verifyLookupProof(token, "phone-1", "pc-1", nonce, proof)).toBe(true);
     expect(await verifyLookupProof(issuePairingToken(), "phone-1", "pc-1", nonce, proof)).toBe(false);
     expect(await verifyLookupProof(token, "phone-1", "pc-2", nonce, proof)).toBe(false);
+  });
+});
+
+describe("pairing binds device identities", () => {
+  it("a confirmation made for a different device id is refused", async () => {
+    const phoneKey = newEphemeralKey();
+    const pcKey = newEphemeralKey();
+    const phone = new PairingSession("phone", phoneKey, phoneId);
+    const pc = new PairingSession("pc", pcKey, pcId);
+    await phone.setPeer(pcKey.publicKey, pcId);
+    // The PC's view of the phone is a different device id, with the same key.
+    await pc.setPeer(phoneKey.publicKey, { ...phoneId, deviceId: "other-phone" });
+    const phoneTag = await phone.confirmLocal();
+    await pc.confirmLocal();
+    expect(await pc.receivePeerConfirm(phoneTag)).toBe(false);
+  });
+
+  it("a confirmation made for a different signing key is refused", async () => {
+    const phoneKey = newEphemeralKey();
+    const pcKey = newEphemeralKey();
+    const phone = new PairingSession("phone", phoneKey, phoneId);
+    const pc = new PairingSession("pc", pcKey, pcId);
+    await phone.setPeer(pcKey.publicKey, pcId);
+    await pc.setPeer(phoneKey.publicKey, { ...phoneId, signPublicKey: new Uint8Array(32).fill(0x09) });
+    const phoneTag = await phone.confirmLocal();
+    await pc.confirmLocal();
+    expect(await pc.receivePeerConfirm(phoneTag)).toBe(false);
   });
 });

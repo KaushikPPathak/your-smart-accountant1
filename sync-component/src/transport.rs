@@ -43,11 +43,11 @@ fn setup<E: std::fmt::Display>(e: E) -> TransportError {
 /// The ring provider. The deprecation note is about post-quantum key exchange, which this
 /// protocol does not use; ring is the only backend built here.
 #[allow(deprecated)]
-fn provider() -> rustls::crypto::CryptoProvider {
+pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
-fn algs() -> rustls::crypto::WebPkiSupportedAlgorithms {
+pub(crate) fn algs() -> rustls::crypto::WebPkiSupportedAlgorithms {
     provider().signature_verification_algorithms
 }
 
