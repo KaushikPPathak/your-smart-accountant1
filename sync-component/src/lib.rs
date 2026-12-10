@@ -1,0 +1,6 @@
+//! PC sync component: protocol state rules for the P2P accounting sync.
+//!
+//! Ported from the TypeScript reference in `src/lib/p2p/` of the app. The
+//! rules here must match that reference; both have tests for the same cases.
+
+pub mod voucher_state;

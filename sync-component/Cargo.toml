@@ -1,0 +1,12 @@
+[package]
+name = "sync-component"
+version = "0.1.0"
+edition = "2021"
+description = "PC sync component: inbox, review locks and posting rules for the P2P accounting sync (design v5.2 §6)."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

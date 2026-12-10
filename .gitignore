@@ -48,3 +48,6 @@ src-tauri/target/
 *.keystore
 *.p12
 keystore.properties
+
+# Rust build output for the sync component
+sync-component/target/
