@@ -81,6 +81,7 @@
     "exceljs": "4.4.0",
     "fast-xml-parser": "^5.7.2",
     "fflate": "^0.8.2",
+    "hash-wasm": "^4.12.0",
     "headroom-ai": "^0.22.4",
     "input-otp": "^1.4.2",
     "jspdf": "^4.2.1",
