@@ -4,6 +4,7 @@
 //! rules here must match that reference; both have tests for the same cases.
 
 pub mod cbor;
+pub mod decisions;
 pub mod inbox;
 pub mod protocol;
 pub mod store;

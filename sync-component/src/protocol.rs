@@ -139,6 +139,32 @@ pub fn receipt_matches_outbox(r: &Receipt, row: &OutboxRow) -> bool {
         && r.acked_to_seq >= row.to_seq
 }
 
+/// The signed part of a receipt.
+pub fn receipt_body(r: &Receipt) -> Value {
+    Value::Map(vec![
+        ("receipt_id".into(), Value::Text(r.receipt_id.clone())),
+        ("acked_msg_id".into(), Value::Text(r.acked_msg_id.clone())),
+        ("acked_hash".into(), Value::Bytes(r.acked_hash.to_vec())),
+        ("acked_from_seq".into(), Value::Int(r.acked_from_seq)),
+        ("acked_to_seq".into(), Value::Int(r.acked_to_seq)),
+        ("receiver_last_contiguous".into(), Value::Int(r.receiver_last_contiguous)),
+    ])
+}
+
+/// Sign a receipt with the receiving device's key.
+pub fn sign_receipt(r: &Receipt, signer: &dyn Signer) -> Vec<u8> {
+    signer.sign(&cbor::encode(&receipt_body(r)).expect("receipt encodable"))
+}
+
+/// Check a receipt was signed by the device that claims to have sent it.
+pub fn verify_receipt(r: &Receipt, signature: &[u8], verifier: &dyn Verifier, receiver_device: &str) -> bool {
+    let body = match cbor::encode(&receipt_body(r)) {
+        Ok(b) => b,
+        Err(_) => return false,
+    };
+    verifier.verify(receiver_device, signature, &body)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenRecord {
     pub msg_id: String,

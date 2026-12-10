@@ -49,6 +49,10 @@ pub struct Decision {
     pub draft_id: String,
     pub decision: String,
     pub official_number: Option<u64>,
+    /// Set once the decision has been sent to the phone (same id on every resend).
+    pub msg_id: Option<String>,
+    pub seq: Option<i64>,
+    pub payload_hash: Option<[u8; 32]>,
 }
 
 pub struct Store {
@@ -117,7 +121,14 @@ impl Store {
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  draft_id TEXT NOT NULL,
                  decision TEXT NOT NULL,
-                 official_number INTEGER
+                 official_number INTEGER,
+                 msg_id TEXT,
+                 seq INTEGER,
+                 payload_hash BLOB
+             );
+             CREATE TABLE IF NOT EXISTS out_seq (
+                 name TEXT PRIMARY KEY,
+                 seq INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS seen_versions (
                  draft_id TEXT NOT NULL,
@@ -187,13 +198,23 @@ impl Store {
     }
 
     pub fn pending_decisions(&self) -> Result<Vec<Decision>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT id, draft_id, decision, official_number FROM decisions ORDER BY id")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, draft_id, decision, official_number, msg_id, seq, payload_hash FROM decisions ORDER BY id",
+        )?;
         let rows = stmt.query_map([], |r| {
+            let hash: Option<Vec<u8>> = r.get(6)?;
             Ok(Decision {
                 id: r.get(0)?,
                 draft_id: r.get(1)?,
                 decision: r.get(2)?,
                 official_number: r.get::<_, Option<i64>>(3)?.map(|x| x as u64),
+                msg_id: r.get(4)?,
+                seq: r.get(5)?,
+                payload_hash: hash.map(|h| {
+                    let mut out = [0u8; 32];
+                    out.copy_from_slice(&h[..32]);
+                    out
+                }),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -500,5 +521,32 @@ impl Store {
 
     pub fn buffered_count(&self) -> Result<i64, StoreError> {
         Ok(self.conn.query_row("SELECT count(*) FROM gap_buffer", [], |r| r.get(0))?)
+    }
+}
+
+impl Store {
+    /// Record the message id, sequence and content hash of a decision that was sent.
+    pub fn mark_decision_sent(&self, id: i64, msg_id: &str, seq: i64, payload_hash: &[u8; 32]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE decisions SET msg_id = ?2, seq = ?3, payload_hash = ?4 WHERE id = ?1",
+            params![id, msg_id, seq, &payload_hash[..]],
+        )?;
+        Ok(())
+    }
+
+    /// Next outbound sequence number for this PC's own messages (1, 2, 3 …).
+    pub fn next_out_seq(&mut self, name: &str) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        let next: i64 = tx
+            .query_row("SELECT seq FROM out_seq WHERE name = ?1", params![name], |r| r.get::<_, i64>(0))
+            .optional()?
+            .unwrap_or(0)
+            + 1;
+        tx.execute(
+            "INSERT INTO out_seq (name, seq) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET seq = excluded.seq",
+            params![name, next],
+        )?;
+        tx.commit()?;
+        Ok(next)
     }
 }
