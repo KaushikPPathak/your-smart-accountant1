@@ -3,8 +3,10 @@
 //! Ported from the TypeScript reference in `src/lib/p2p/` of the app. The
 //! rules here must match that reference; both have tests for the same cases.
 
+pub mod autostart;
 pub mod cbor;
 pub mod decisions;
+pub mod firewall;
 pub mod identity;
 pub mod inbox;
 pub mod outbox;
