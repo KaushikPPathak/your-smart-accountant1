@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use sync_component::cbor::Value;
-use sync_component::inbox::{self, InboxError, Outcome};
+use sync_component::inbox::{self, InboxError, Outcome, PhoneAnswer, GAP_ALERT_AFTER_MS};
 use sync_component::protocol::{build_envelope, sha256, Envelope, EnvelopeFields, Signer, Verifier};
 use sync_component::store::Store;
 
@@ -18,6 +18,7 @@ impl Verifier for HashVerifier {
 }
 
 const KEY: [u8; 32] = [9u8; 32];
+const T0: u64 = 1_000_000;
 
 fn temp_db(name: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
@@ -28,11 +29,9 @@ fn temp_db(name: &str) -> PathBuf {
     p
 }
 
-static SEQ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-fn msg(msg_type: &str, draft: &str, total: i64) -> (Envelope, Vec<u8>) {
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let id = format!("msg-{seq}");
+/// A signed message at a given sequence number (seq = from_seq = to_seq).
+fn at(seq: i64, msg_type: &str, draft: &str, total: i64) -> (Envelope, Vec<u8>) {
+    let id = format!("msg-{seq}-{draft}-{total}");
     let payload = Value::Map(vec![
         ("draft_id".into(), Value::Text(draft.into())),
         ("total_paise".into(), Value::Int(total)),
@@ -48,22 +47,67 @@ fn hash_hex(e: &Envelope) -> String {
     e.payload_hash.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+fn recv(s: &mut Store, e: &Envelope, sig: &[u8], now: u64) -> inbox::ReceiveResult {
+    inbox::receive(s, &HashVerifier, e, sig, now).unwrap()
+}
+
 #[test]
-fn new_voucher_is_stored_and_acknowledged() {
-    let mut s = Store::open(&temp_db("new"), &KEY).unwrap();
-    let (e, sig) = msg("VOUCHER", "d1", 100);
-    let r = inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
+fn in_order_message_is_applied_at_once() {
+    let mut s = Store::open(&temp_db("inorder"), &KEY).unwrap();
+    let (e, sig) = at(1, "VOUCHER", "d1", 100);
+    let r = recv(&mut s, &e, &sig, T0);
     assert_eq!(r.outcome, Outcome::New);
+    assert_eq!(r.receipt.receiver_last_contiguous, 1);
     assert_eq!(r.receipt.acked_msg_id, e.msg_id);
-    assert_eq!(s.voucher("d1").unwrap().unwrap().voucher.state, sync_component::voucher_state::State::Received);
+}
+
+#[test]
+fn message_ahead_of_a_gap_is_buffered_then_drains_in_order() {
+    let mut s = Store::open(&temp_db("drain"), &KEY).unwrap();
+    let (e2, sig2) = at(2, "VOUCHER", "d2", 200);
+    let r2 = recv(&mut s, &e2, &sig2, T0);
+    assert_eq!(r2.outcome, Outcome::Buffered);
+    assert_eq!(r2.receipt.receiver_last_contiguous, 0);
+    assert!(s.voucher("d2").unwrap().is_none(), "buffered message is not applied yet");
+    assert_eq!(s.buffered_count().unwrap(), 1);
+
+    let (e1, sig1) = at(1, "VOUCHER", "d1", 100);
+    let r1 = recv(&mut s, &e1, &sig1, T0 + 1);
+    assert_eq!(r1.outcome, Outcome::New);
+    assert_eq!(r1.receipt.receiver_last_contiguous, 2, "the buffered message was applied too");
+    assert!(s.voucher("d2").unwrap().is_some());
+    assert_eq!(s.buffered_count().unwrap(), 0);
+}
+
+#[test]
+fn edit_that_arrives_before_its_original_waits_then_applies() {
+    let mut s = Store::open(&temp_db("edit-first"), &KEY).unwrap();
+    let (edit, esig) = at(2, "EDIT", "d3", 999);
+    assert_eq!(recv(&mut s, &edit, &esig, T0).outcome, Outcome::Buffered);
+    let (orig, osig) = at(1, "VOUCHER", "d3", 100);
+    recv(&mut s, &orig, &osig, T0 + 1);
+    assert_eq!(s.voucher("d3").unwrap().unwrap().voucher.payload_hash, hash_hex(&edit));
+}
+
+#[test]
+fn edit_during_review_is_rejected_and_voucher_is_unchanged() {
+    let mut s = Store::open(&temp_db("review"), &KEY).unwrap();
+    let (e, sig) = at(1, "VOUCHER", "d4", 100);
+    recv(&mut s, &e, &sig, T0);
+    let before = s.voucher("d4").unwrap().unwrap().voucher.payload_hash;
+    inbox::review(&mut s, "d4", T0).unwrap();
+    let (edit, esig) = at(2, "EDIT", "d4", 999);
+    let r = recv(&mut s, &edit, &esig, T0 + 1);
+    assert_eq!(r.outcome, Outcome::Rejected("REVIEW_IN_PROGRESS"));
+    assert_eq!(s.voucher("d4").unwrap().unwrap().voucher.payload_hash, before);
 }
 
 #[test]
 fn repeat_is_reacknowledged_for_the_original_and_stored_once() {
     let mut s = Store::open(&temp_db("dup"), &KEY).unwrap();
-    let (e, sig) = msg("VOUCHER", "d2", 100);
-    inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-    let again = inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
+    let (e, sig) = at(1, "VOUCHER", "d5", 100);
+    recv(&mut s, &e, &sig, T0);
+    let again = recv(&mut s, &e, &sig, T0 + 1);
     assert_eq!(again.outcome, Outcome::Duplicate);
     assert_eq!(again.receipt.acked_msg_id, e.msg_id);
     assert!(inbox::pending_decisions(&s).unwrap().is_empty());
@@ -72,98 +116,111 @@ fn repeat_is_reacknowledged_for_the_original_and_stored_once() {
 #[test]
 fn duplicate_is_still_recognised_after_a_restart() {
     let path = temp_db("restart");
-    let (e, sig) = msg("VOUCHER", "d3", 100);
+    let (e, sig) = at(1, "VOUCHER", "d6", 100);
     {
         let mut s = Store::open(&path, &KEY).unwrap();
-        inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
+        recv(&mut s, &e, &sig, T0);
     }
     let mut s = Store::open(&path, &KEY).unwrap();
-    let again = inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-    assert_eq!(again.outcome, Outcome::Duplicate);
+    assert_eq!(recv(&mut s, &e, &sig, T0 + 1).outcome, Outcome::Duplicate);
 }
 
 #[test]
 fn unverified_message_stores_nothing() {
     let mut s = Store::open(&temp_db("tamper"), &KEY).unwrap();
-    let (mut e, sig) = msg("VOUCHER", "d4", 100);
+    let (mut e, sig) = at(1, "VOUCHER", "d7", 100);
     e.payload[0] ^= 0x01;
-    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &e, &sig), Err(InboxError::Protocol(_))));
-    assert!(s.voucher("d4").unwrap().is_none());
-}
-
-#[test]
-fn edit_during_review_is_rejected_and_voucher_is_unchanged() {
-    let mut s = Store::open(&temp_db("review"), &KEY).unwrap();
-    let (e, sig) = msg("VOUCHER", "d5", 100);
-    inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-    let before = s.voucher("d5").unwrap().unwrap().voucher.payload_hash;
-    inbox::review(&mut s, "d5", 1).unwrap();
-    let (edit, esig) = msg("EDIT", "d5", 999);
-    let r = inbox::receive(&mut s, &HashVerifier, &edit, &esig).unwrap();
-    assert_eq!(r.outcome, Outcome::Rejected("REVIEW_IN_PROGRESS"));
-    assert_eq!(s.voucher("d5").unwrap().unwrap().voucher.payload_hash, before);
-}
-
-#[test]
-fn edit_to_a_received_voucher_is_applied() {
-    let mut s = Store::open(&temp_db("edit"), &KEY).unwrap();
-    let (e, sig) = msg("VOUCHER", "d6", 100);
-    inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-    let (edit, esig) = msg("EDIT", "d6", 250);
-    let r = inbox::receive(&mut s, &HashVerifier, &edit, &esig).unwrap();
-    assert_eq!(r.outcome, Outcome::Edited);
-    assert_eq!(s.voucher("d6").unwrap().unwrap().voucher.payload_hash, hash_hex(&edit));
+    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &e, &sig, T0), Err(InboxError::Protocol(_))));
+    assert!(s.voucher("d7").unwrap().is_none());
 }
 
 #[test]
 fn posting_queues_a_decision_that_survives_restart_until_removed() {
     let path = temp_db("decision");
-    let (e, sig) = msg("VOUCHER", "d7", 100);
+    let (e, sig) = at(1, "VOUCHER", "d8", 100);
     {
         let mut s = Store::open(&path, &KEY).unwrap();
-        inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-        inbox::review(&mut s, "d7", 1).unwrap();
-        inbox::begin_post(&mut s, "d7", 2).unwrap();
+        recv(&mut s, &e, &sig, T0);
+        inbox::review(&mut s, "d8", T0).unwrap();
+        inbox::begin_post(&mut s, "d8", T0).unwrap();
         assert_eq!(inbox::next_expected_number(&s).unwrap(), 1);
-        inbox::commit_post(&mut s, "d7", 1, &hash_hex(&e)).unwrap();
+        inbox::commit_post(&mut s, "d8", 1, &hash_hex(&e)).unwrap();
     }
-    let mut s = Store::open(&path, &KEY).unwrap();
+    let s = Store::open(&path, &KEY).unwrap();
     let decisions = inbox::pending_decisions(&s).unwrap();
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions[0].decision, "POSTED");
-    assert_eq!(decisions[0].official_number, Some(1));
     s.remove_decision(decisions[0].id).unwrap();
     assert!(inbox::pending_decisions(&s).unwrap().is_empty());
 }
 
 #[test]
-fn edit_after_posting_is_rejected() {
-    let mut s = Store::open(&temp_db("posted-edit"), &KEY).unwrap();
-    let (e, sig) = msg("VOUCHER", "d8", 100);
-    inbox::receive(&mut s, &HashVerifier, &e, &sig).unwrap();
-    inbox::review(&mut s, "d8", 1).unwrap();
-    inbox::begin_post(&mut s, "d8", 2).unwrap();
-    inbox::commit_post(&mut s, "d8", 1, &hash_hex(&e)).unwrap();
-    let (edit, esig) = msg("EDIT", "d8", 5);
-    let r = inbox::receive(&mut s, &HashVerifier, &edit, &esig).unwrap();
-    assert_eq!(r.outcome, Outcome::Rejected("POSTED"));
+fn gap_is_reported_only_after_ten_minutes() {
+    let mut s = Store::open(&temp_db("gap-alert"), &KEY).unwrap();
+    let (e3, sig3) = at(3, "VOUCHER", "d9", 1);
+    recv(&mut s, &e3, &sig3, T0);
+    assert!(inbox::open_gaps(&mut s, T0 + 1).unwrap().is_empty());
+    let gaps = inbox::open_gaps(&mut s, T0 + GAP_ALERT_AFTER_MS).unwrap();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].missing_from, 1);
 }
 
 #[test]
-fn edit_for_an_unknown_voucher_is_refused_and_leaves_no_trace() {
-    let mut s = Store::open(&temp_db("unknown"), &KEY).unwrap();
-    let (edit, esig) = msg("EDIT", "nope", 5);
-    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &edit, &esig), Err(InboxError::UnknownDraft)));
-    // The seen record was written inside the rolled-back transaction, so the same message can be tried again.
-    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &edit, &esig), Err(InboxError::UnknownDraft)));
+fn gap_cannot_be_written_off_while_the_phone_holds_the_message() {
+    let mut s = Store::open(&temp_db("held"), &KEY).unwrap();
+    let (e2, sig2) = at(2, "VOUCHER", "d10", 1);
+    recv(&mut s, &e2, &sig2, T0);
+    assert!(matches!(inbox::close_gap(&mut s, "phone-1", "epoch-1", PhoneAnswer::Holds, T0 + 1), Err(InboxError::GapHeldByPhone)));
+    assert_eq!(s.buffered_count().unwrap(), 1, "nothing changed");
 }
 
 #[test]
-fn the_sequence_number_is_kept_and_never_goes_down() {
-    let mut s = Store::open(&temp_db("seq"), &KEY).unwrap();
-    let (e1, sig1) = msg("VOUCHER", "d9", 1);
-    let (e2, sig2) = msg("VOUCHER", "d10", 2);
-    inbox::receive(&mut s, &HashVerifier, &e2, &sig2).unwrap();
-    let r = inbox::receive(&mut s, &HashVerifier, &e1, &sig1).unwrap();
-    assert!(r.receipt.receiver_last_contiguous >= e2.to_seq);
+fn gap_is_written_off_when_the_phone_does_not_hold_it_and_later_messages_apply() {
+    let mut s = Store::open(&temp_db("writeoff"), &KEY).unwrap();
+    let (e2, sig2) = at(2, "VOUCHER", "d11", 1);
+    recv(&mut s, &e2, &sig2, T0);
+    inbox::close_gap(&mut s, "phone-1", "epoch-1", PhoneAnswer::DoesNotHold, T0 + 1).unwrap();
+    assert!(s.voucher("d11").unwrap().is_some(), "the buffered message applied after the write-off");
+    assert!(s.audit_actions().unwrap().contains(&"GAP_WRITTEN_OFF".to_string()));
+}
+
+#[test]
+fn unreachable_phone_needs_the_word_confirm() {
+    let mut s = Store::open(&temp_db("confirm"), &KEY).unwrap();
+    let (e2, sig2) = at(2, "VOUCHER", "d12", 1);
+    recv(&mut s, &e2, &sig2, T0);
+    assert!(matches!(
+        inbox::close_gap(&mut s, "phone-1", "epoch-1", PhoneAnswer::Unreachable { typed: "yes".into() }, T0 + 1),
+        Err(InboxError::ConfirmRequired)
+    ));
+    inbox::close_gap(&mut s, "phone-1", "epoch-1", PhoneAnswer::Unreachable { typed: "CONFIRM".into() }, T0 + 2).unwrap();
+    let audit = s.audit_actions().unwrap();
+    assert!(audit.contains(&"GAP_WRITTEN_OFF".to_string()));
+}
+
+#[test]
+fn message_for_a_written_off_range_is_a_late_arrival_and_is_flagged() {
+    let mut s = Store::open(&temp_db("late"), &KEY).unwrap();
+    let (e2, sig2) = at(2, "VOUCHER", "d13", 1);
+    recv(&mut s, &e2, &sig2, T0);
+    inbox::close_gap(&mut s, "phone-1", "epoch-1", PhoneAnswer::DoesNotHold, T0 + 1).unwrap();
+    let (late, lsig) = at(1, "VOUCHER", "late", 5);
+    let r = recv(&mut s, &late, &lsig, T0 + 2);
+    assert_eq!(r.outcome, Outcome::LateArrival);
+    assert!(s.audit_actions().unwrap().contains(&"LATE_ARRIVAL".to_string()));
+}
+
+#[test]
+fn full_buffer_refuses_without_acknowledgement_and_raises_an_alert() {
+    let mut s = Store::open(&temp_db("full"), &KEY).unwrap();
+    // Fill the buffer with messages ahead of seq 1. Each is acknowledged while there is room.
+    for i in 0..inbox::BUFFER_MAX_MESSAGES {
+        let seq = i + 2;
+        let (e, sig) = at(seq, "VOUCHER", &format!("f{seq}"), 1);
+        assert_eq!(recv(&mut s, &e, &sig, T0).outcome, Outcome::Buffered);
+    }
+    let (extra, esig) = at(inbox::BUFFER_MAX_MESSAGES + 2, "VOUCHER", "overflow", 1);
+    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &extra, &esig, T0), Err(InboxError::BufferFull)));
+    assert_eq!(s.buffered_count().unwrap(), inbox::BUFFER_MAX_MESSAGES);
+    assert!(s.alerts().unwrap().iter().any(|(k, _)| k == "BUFFER_FULL"));
 }

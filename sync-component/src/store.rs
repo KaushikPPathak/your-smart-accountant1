@@ -127,11 +127,37 @@ impl Store {
                  to_seq INTEGER NOT NULL,
                  PRIMARY KEY (draft_id, payload_hash)
              );
-             CREATE TABLE IF NOT EXISTS seq_state (
+             CREATE TABLE IF NOT EXISTS contiguous_state (
                  device_id TEXT NOT NULL,
                  epoch_id TEXT NOT NULL,
-                 highest_seq INTEGER NOT NULL,
+                 contiguous INTEGER NOT NULL,
                  PRIMARY KEY (device_id, epoch_id)
+             );
+             CREATE TABLE IF NOT EXISTS gap_buffer (
+                 device_id TEXT NOT NULL,
+                 epoch_id TEXT NOT NULL,
+                 from_seq INTEGER NOT NULL,
+                 to_seq INTEGER NOT NULL,
+                 msg_id TEXT NOT NULL,
+                 msg_type TEXT NOT NULL,
+                 draft_id TEXT NOT NULL,
+                 payload BLOB NOT NULL,
+                 payload_hash BLOB NOT NULL,
+                 signature BLOB NOT NULL,
+                 buffered_at INTEGER NOT NULL,
+                 PRIMARY KEY (device_id, epoch_id, from_seq, msg_id)
+             );
+             CREATE TABLE IF NOT EXISTS alerts (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 at INTEGER NOT NULL,
+                 kind TEXT NOT NULL,
+                 detail TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS audit (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 at INTEGER NOT NULL,
+                 action TEXT NOT NULL,
+                 detail TEXT NOT NULL
              );",
         )?;
         Ok(Store { conn })
@@ -319,10 +345,11 @@ pub fn seen_or_record(
     Ok(None)
 }
 
-pub fn highest_seq(tx: &Transaction, device_id: &str, epoch_id: &str) -> Result<i64, StoreError> {
+/// Last contiguous sequence applied for a phone epoch (0 if none).
+pub fn contiguous(tx: &Transaction, device_id: &str, epoch_id: &str) -> Result<i64, StoreError> {
     Ok(tx
         .query_row(
-            "SELECT highest_seq FROM seq_state WHERE device_id = ?1 AND epoch_id = ?2",
+            "SELECT contiguous FROM contiguous_state WHERE device_id = ?1 AND epoch_id = ?2",
             params![device_id, epoch_id],
             |r| r.get(0),
         )
@@ -330,12 +357,107 @@ pub fn highest_seq(tx: &Transaction, device_id: &str, epoch_id: &str) -> Result<
         .unwrap_or(0))
 }
 
-pub fn set_highest_seq(tx: &Transaction, device_id: &str, epoch_id: &str, seq: i64) -> Result<(), StoreError> {
+pub fn set_contiguous(tx: &Transaction, device_id: &str, epoch_id: &str, seq: i64) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT INTO seq_state (device_id, epoch_id, highest_seq) VALUES (?1, ?2, ?3)
-         ON CONFLICT(device_id, epoch_id) DO UPDATE SET highest_seq = MAX(highest_seq, excluded.highest_seq)",
+        "INSERT INTO contiguous_state (device_id, epoch_id, contiguous) VALUES (?1, ?2, ?3)
+         ON CONFLICT(device_id, epoch_id) DO UPDATE SET contiguous = excluded.contiguous",
         params![device_id, epoch_id, seq],
     )?;
+    Ok(())
+}
+
+/// A message held until the sequence before it is complete (design §7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BufferedRow {
+    pub device_id: String,
+    pub epoch_id: String,
+    pub from_seq: i64,
+    pub to_seq: i64,
+    pub msg_id: String,
+    pub msg_type: String,
+    pub draft_id: String,
+    pub payload: Vec<u8>,
+    pub payload_hash: [u8; 32],
+    pub signature: Vec<u8>,
+    pub buffered_at: u64,
+}
+
+/// Count and total payload bytes held in the buffer.
+pub fn buffer_usage(tx: &Transaction) -> Result<(i64, i64), StoreError> {
+    Ok(tx.query_row(
+        "SELECT count(*), COALESCE(SUM(length(payload) + length(signature)), 0) FROM gap_buffer",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+pub fn buffer_insert(tx: &Transaction, row: &BufferedRow) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO gap_buffer (device_id, epoch_id, from_seq, to_seq, msg_id, msg_type, draft_id, payload,
+            payload_hash, signature, buffered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            row.device_id, row.epoch_id, row.from_seq, row.to_seq, row.msg_id, row.msg_type, row.draft_id,
+            row.payload, &row.payload_hash[..], row.signature, row.buffered_at as i64,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Remove and return the buffered message that starts at `from_seq`, if any.
+pub fn buffer_take(tx: &Transaction, device_id: &str, epoch_id: &str, from_seq: i64) -> Result<Option<BufferedRow>, StoreError> {
+    let row = tx
+        .query_row(
+            "SELECT from_seq, to_seq, msg_id, msg_type, draft_id, payload, payload_hash, signature, buffered_at
+             FROM gap_buffer WHERE device_id = ?1 AND epoch_id = ?2 AND from_seq = ?3 ORDER BY msg_id LIMIT 1",
+            params![device_id, epoch_id, from_seq],
+            |r| {
+                let hash: Vec<u8> = r.get(6)?;
+                let mut payload_hash = [0u8; 32];
+                payload_hash.copy_from_slice(&hash[..32]);
+                Ok(BufferedRow {
+                    device_id: device_id.to_string(),
+                    epoch_id: epoch_id.to_string(),
+                    from_seq: r.get(0)?,
+                    to_seq: r.get(1)?,
+                    msg_id: r.get(2)?,
+                    msg_type: r.get(3)?,
+                    draft_id: r.get(4)?,
+                    payload: r.get(5)?,
+                    payload_hash,
+                    signature: r.get(7)?,
+                    buffered_at: r.get::<_, i64>(8)? as u64,
+                })
+            },
+        )
+        .optional()?;
+    if let Some(r) = &row {
+        tx.execute(
+            "DELETE FROM gap_buffer WHERE device_id = ?1 AND epoch_id = ?2 AND from_seq = ?3 AND msg_id = ?4",
+            params![device_id, epoch_id, r.from_seq, r.msg_id],
+        )?;
+    }
+    Ok(row)
+}
+
+/// Lowest buffered sequence for an epoch, and when its message was buffered.
+pub fn buffer_first(tx: &Transaction, device_id: &str, epoch_id: &str) -> Result<Option<(i64, u64)>, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT from_seq, buffered_at FROM gap_buffer WHERE device_id = ?1 AND epoch_id = ?2
+             ORDER BY from_seq LIMIT 1",
+            params![device_id, epoch_id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+        )
+        .optional()?)
+}
+
+pub fn add_alert(tx: &Transaction, at: u64, kind: &str, detail: &str) -> Result<(), StoreError> {
+    tx.execute("INSERT INTO alerts (at, kind, detail) VALUES (?1, ?2, ?3)", params![at as i64, kind, detail])?;
+    Ok(())
+}
+
+pub fn add_audit(tx: &Transaction, at: u64, action: &str, detail: &str) -> Result<(), StoreError> {
+    tx.execute("INSERT INTO audit (at, action, detail) VALUES (?1, ?2, ?3)", params![at as i64, action, detail])?;
     Ok(())
 }
 
@@ -360,4 +482,23 @@ pub fn insert_new_voucher(tx: &Transaction, v: &StoredVoucher) -> Result<(), Sto
         ],
     )?;
     Ok(())
+}
+
+impl Store {
+    /// Read-only views used by the component's status screen and by tests.
+    pub fn alerts(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT kind, detail FROM alerts ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn audit_actions(&self) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT action FROM audit ORDER BY id")?;
+        let rows = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn buffered_count(&self) -> Result<i64, StoreError> {
+        Ok(self.conn.query_row("SELECT count(*) FROM gap_buffer", [], |r| r.get(0))?)
+    }
 }
