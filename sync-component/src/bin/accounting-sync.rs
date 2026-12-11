@@ -21,7 +21,7 @@ async fn run() -> Result<(), String> {
     use std::path::PathBuf;
     use sync_component::keystore::{self, DpapiProtector};
     use sync_component::pipe;
-    use sync_component::service::{self, DataDir, SYNC_PORT};
+    use sync_component::service::{self, DataDir, PcService, PAIR_PORT, SYNC_PORT};
     use sync_component::store::Store;
     use sync_component::transport::PcNode;
 
@@ -38,13 +38,12 @@ async fn run() -> Result<(), String> {
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], SYNC_PORT));
     let node = PcNode::bind(identity.clone(), peers.clone(), store, addr).map_err(|e| format!("listen: {e:?}"))?;
     let shared = node.shared_store();
+    let live_peers = node.peers_handle();
     tokio::spawn(node.run());
 
-    let answer_identity = identity.clone();
-    pipe::serve(pipe::PIPE_NAME, move |request| match shared.lock() {
-        Ok(mut store) => service::handle_command(&mut store, &peers, &answer_identity, &request),
-        Err(_) => service::error_reply("STORE"),
-    })
+    let pair_addr = std::net::SocketAddr::from(([0, 0, 0, 0], PAIR_PORT));
+    let svc = std::sync::Arc::new(PcService::new(dir, identity, live_peers, shared, pair_addr));
+    pipe::serve(pipe::PIPE_NAME, move |request| svc.handle(&request))
     .await
     .map_err(|e| format!("pipe: {e}"))
 }

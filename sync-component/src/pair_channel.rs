@@ -168,7 +168,11 @@ impl PairingListener {
 
     /// Wait for one phone and pair with it. `confirm` gets the six words and returns
     /// true only if the owner pressed "The codes match".
-    pub async fn pair_one(&self, confirm: impl FnOnce(&[&str; 6]) -> bool) -> Result<PairedPeer, PairError> {
+    pub async fn pair_one<F, Fut>(&self, confirm: F) -> Result<PairedPeer, PairError>
+    where
+        F: FnOnce(&[&str; 6]) -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
         tokio::time::timeout(PAIR_TIMEOUT, async {
             let incoming = self.endpoint.accept().await.ok_or(PairError::Connect("listener closed".into()))?;
             let conn = incoming.await.map_err(|e| PairError::Connect(e.to_string()))?;
@@ -180,15 +184,17 @@ impl PairingListener {
             write_frame(&mut send, &hello_value(&own, session.public_key())).await?;
             let words = session.set_peer(&phone_eph, phone.clone()).map_err(PairError::Session)?;
 
-            if !confirm(&words) {
+            if !confirm(&words).await {
                 let _ = write_frame(&mut send, &abort_value()).await;
                 send.finish().ok();
+                conn.closed().await;
                 return Err(PairError::Rejected);
             }
             let phone_tag = read_confirm(&mut recv).await?;
             if !session.receive_peer_confirm(&phone_tag) {
                 let _ = write_frame(&mut send, &abort_value()).await;
                 send.finish().ok();
+                conn.closed().await;
                 return Err(PairError::Protocol("PHONE_CONFIRM_INVALID"));
             }
             let pc_tag = session.confirm_local().map_err(PairError::Session)?;
@@ -230,7 +236,11 @@ impl ServerCertVerifier for AnyPairingServer {
 }
 
 /// The phone side. Connects to the PC's pairing address and pairs.
-pub async fn pair_with_pc(identity: &Identity, addr: SocketAddr, confirm: impl FnOnce(&[&str; 6]) -> bool) -> Result<PairedPeer, PairError> {
+pub async fn pair_with_pc<F, Fut>(identity: &Identity, addr: SocketAddr, confirm: F) -> Result<PairedPeer, PairError>
+where
+    F: FnOnce(&[&str; 6]) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     tokio::time::timeout(PAIR_TIMEOUT, async {
         let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -255,9 +265,10 @@ pub async fn pair_with_pc(identity: &Identity, addr: SocketAddr, confirm: impl F
         let (pc, pc_eph) = read_hello(&mut recv).await?;
         let words = session.set_peer(&pc_eph, pc.clone()).map_err(PairError::Session)?;
 
-        if !confirm(&words) {
+        if !confirm(&words).await {
             let _ = write_frame(&mut send, &abort_value()).await;
             send.finish().ok();
+            conn.closed().await;
             return Err(PairError::Rejected);
         }
         let phone_tag = session.confirm_local().map_err(PairError::Session)?;

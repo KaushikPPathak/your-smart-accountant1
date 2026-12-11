@@ -20,8 +20,8 @@ async fn both_owners_confirm_and_each_side_learns_the_other() {
 
     let (pc_result, phone_result) = bounded(async {
         tokio::join!(
-            listener.pair_one(|words| words.len() == 6),
-            pair_with_pc(&phone, addr, |words| words.len() == 6)
+            listener.pair_one(|_| async { true }),
+            pair_with_pc(&phone, addr, |_| async { true })
         )
     })
     .await;
@@ -43,7 +43,7 @@ async fn phone_owner_rejecting_stops_both_sides() {
     let addr = listener.local_addr().unwrap();
 
     let (pc_result, phone_result) = bounded(async {
-        tokio::join!(listener.pair_one(|_| true), pair_with_pc(&phone, addr, |_| false))
+        tokio::join!(listener.pair_one(|_| async { true }), pair_with_pc(&phone, addr, |_| async { false }))
     })
     .await;
 
@@ -59,7 +59,7 @@ async fn pc_owner_rejecting_stops_the_phone() {
     let addr = listener.local_addr().unwrap();
 
     let (pc_result, phone_result) = bounded(async {
-        tokio::join!(listener.pair_one(|_| false), pair_with_pc(&phone, addr, |_| true))
+        tokio::join!(listener.pair_one(|_| async { false }), pair_with_pc(&phone, addr, |_| async { true }))
     })
     .await;
 

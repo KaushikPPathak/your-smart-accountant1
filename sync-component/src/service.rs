@@ -6,14 +6,19 @@ use crate::cbor::{self, Value};
 use crate::identity::{Identity, Peers};
 use crate::inbox;
 use crate::keystore::KeyProtector;
+use crate::pair_channel::{PairError, PairingListener};
+use crate::pairing::PairingIdentity;
 use crate::protocol::{bytes_field, field};
 use crate::store::Store;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// UDP port the PC listens on. The firewall rule in `firewall.rs` must use the same port.
 pub const SYNC_PORT: u16 = 47470;
 
+#[derive(Clone)]
 pub struct DataDir(pub PathBuf);
 
 impl DataDir {
@@ -152,4 +157,211 @@ pub fn add_paired_phone(dir: &DataDir, phone: &crate::pairing::PairingIdentity) 
     let mut peers = load_peers(&path)?;
     peers.pair(&phone.device_id, &phone.sign_public_key);
     save_peers(&path, &peers)
+}
+
+/// Pairing state as the app sees it.
+#[derive(Default)]
+enum PairState {
+    #[default]
+    Idle,
+    Waiting { port: u16, task: Option<tokio::task::AbortHandle> },
+    /// Six words are on screen; the owner's decision goes through `decide`.
+    ShowCode { words: Vec<String>, decide: Option<tokio::sync::oneshot::Sender<bool>>, task: Option<tokio::task::AbortHandle> },
+    Paired { device_id: String },
+    Failed { reason: String },
+}
+
+/// The PC program's command handler: sync status and pairing over the local pipe.
+pub struct PcService {
+    dir: DataDir,
+    identity: Identity,
+    peers: Arc<RwLock<Peers>>,
+    store: Arc<Mutex<Store>>,
+    pair: Arc<Mutex<PairState>>,
+    pair_addr: SocketAddr,
+}
+
+fn reply(entries: Vec<(&str, Value)>) -> Vec<u8> {
+    cbor::encode(&Value::Map(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())).expect("reply encodable")
+}
+
+fn record_phone(dir: &DataDir, peers: &RwLock<Peers>, phone: &PairingIdentity) -> Result<(), String> {
+    add_paired_phone(dir, phone)?;
+    peers
+        .write()
+        .map_err(|_| "peer list unavailable".to_string())?
+        .pair(&phone.device_id, &phone.sign_public_key);
+    Ok(())
+}
+
+impl PcService {
+    pub fn new(dir: DataDir, identity: Identity, peers: Arc<RwLock<Peers>>, store: Arc<Mutex<Store>>, pair_addr: SocketAddr) -> PcService {
+        PcService { dir, identity, peers, store, pair: Arc::new(Mutex::new(PairState::Idle)), pair_addr }
+    }
+
+    /// Answer one request from the app.
+    pub fn handle(&self, request: &[u8]) -> Vec<u8> {
+        let m = match cbor::decode(request) {
+            Ok(Value::Map(m)) => m,
+            _ => return error_reply("BAD_REQUEST"),
+        };
+        let cmd = match field(&m, "cmd") {
+            Some(Value::Text(c)) => c.clone(),
+            _ => return error_reply("BAD_REQUEST"),
+        };
+        match cmd.as_str() {
+            "pair_start" => self.pair_start(),
+            "pair_status" => self.pair_status(),
+            "pair_decide" => {
+                let accept = matches!(field(&m, "accept"), Some(Value::Bool(true)));
+                self.decide(accept)
+            }
+            "pair_cancel" => self.cancel(),
+            _ => {
+                let mut store = match self.store.lock() {
+                    Ok(s) => s,
+                    Err(_) => return error_reply("STORE"),
+                };
+                let peers = match self.peers.read() {
+                    Ok(p) => p,
+                    Err(_) => return error_reply("STORE"),
+                };
+                handle_command(&mut store, &peers, &self.identity, request)
+            }
+        }
+    }
+
+    fn pair_start(&self) -> Vec<u8> {
+        {
+            let mut st = match self.pair.lock() {
+                Ok(s) => s,
+                Err(_) => return error_reply("STORE"),
+            };
+            if matches!(*st, PairState::Waiting { .. } | PairState::ShowCode { .. }) {
+                return error_reply("ALREADY_PAIRING");
+            }
+            // Set Waiting before the task starts, so its first state change cannot be overwritten.
+            *st = PairState::Waiting { port: 0, task: None };
+        }
+        let listener = match PairingListener::bind(self.identity.clone(), self.pair_addr) {
+            Ok(l) => l,
+            Err(_) => {
+                if let Ok(mut st) = self.pair.lock() {
+                    *st = PairState::Failed { reason: "LISTEN_FAILED".into() };
+                }
+                return error_reply("LISTEN_FAILED");
+            }
+        };
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let pair = self.pair.clone();
+        let dir = self.dir.clone();
+        let peers = self.peers.clone();
+        let task = tokio::spawn(async move {
+            let result = listener
+                .pair_one(|words| {
+                    let owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    if let Ok(mut st) = pair.lock() {
+                        // The abort handle is filled in by pair_start below; it is not needed here.
+                        *st = PairState::ShowCode { words: owned, decide: Some(tx), task: None };
+                    }
+                    async move { rx.await.unwrap_or(false) }
+                })
+                .await;
+            drop(listener);
+            let next = match result {
+                Ok(peer) => match record_phone(&dir, &peers, &peer.identity) {
+                    Ok(()) => PairState::Paired { device_id: peer.identity.device_id },
+                    Err(reason) => PairState::Failed { reason },
+                },
+                Err(PairError::Rejected) => PairState::Failed { reason: "REJECTED".into() },
+                Err(PairError::Timeout) => PairState::Failed { reason: "TIMEOUT".into() },
+                Err(_) => PairState::Failed { reason: "PAIRING_FAILED".into() },
+            };
+            if let Ok(mut st) = pair.lock() {
+                *st = next;
+            }
+        });
+        if let Ok(mut st) = self.pair.lock() {
+            if let PairState::Waiting { task: t, port: p } = &mut *st {
+                *t = Some(task.abort_handle());
+                *p = port;
+            }
+        }
+        reply(vec![("ok", Value::Bool(true)), ("state", Value::Text("waiting".into())), ("pair_port", Value::Int(port as i64))])
+    }
+
+    fn pair_status(&self) -> Vec<u8> {
+        let st = match self.pair.lock() {
+            Ok(s) => s,
+            Err(_) => return error_reply("STORE"),
+        };
+        match &*st {
+            PairState::Idle => reply(vec![("ok", Value::Bool(true)), ("state", Value::Text("idle".into()))]),
+            PairState::Waiting { port, .. } => reply(vec![
+                ("ok", Value::Bool(true)),
+                ("state", Value::Text("waiting".into())),
+                ("pair_port", Value::Int(*port as i64)),
+            ]),
+            PairState::ShowCode { words, .. } => reply(vec![
+                ("ok", Value::Bool(true)),
+                ("state", Value::Text("show_code".into())),
+                ("words", Value::Array(words.iter().map(|w| Value::Text(w.clone())).collect())),
+            ]),
+            PairState::Paired { device_id } => reply(vec![
+                ("ok", Value::Bool(true)),
+                ("state", Value::Text("paired".into())),
+                ("device_id", Value::Text(device_id.clone())),
+            ]),
+            PairState::Failed { reason } => reply(vec![
+                ("ok", Value::Bool(true)),
+                ("state", Value::Text("failed".into())),
+                ("reason", Value::Text(reason.clone())),
+            ]),
+        }
+    }
+
+    /// The owner's decision on the words. Ignored unless the words are on screen.
+    fn decide(&self, accept: bool) -> Vec<u8> {
+        {
+            let mut st = match self.pair.lock() {
+                Ok(s) => s,
+                Err(_) => return error_reply("STORE"),
+            };
+            match &mut *st {
+                PairState::ShowCode { decide, .. } => match decide.take() {
+                    Some(tx) => {
+                        let _ = tx.send(accept);
+                    }
+                    None => return error_reply("ALREADY_DECIDED"),
+                },
+                _ => return error_reply("NOT_SHOWING_CODE"),
+            }
+        }
+        reply(vec![("ok", Value::Bool(true)), ("state", Value::Text("deciding".into()))])
+    }
+
+    fn cancel(&self) -> Vec<u8> {
+        if let Ok(mut st) = self.pair.lock() {
+            match &mut *st {
+                PairState::ShowCode { decide, task, .. } => {
+                    if let Some(tx) = decide.take() {
+                        let _ = tx.send(false);
+                    }
+                    if let Some(t) = task.take() {
+                        t.abort();
+                    }
+                    *st = PairState::Idle;
+                }
+                PairState::Waiting { task, .. } => {
+                    if let Some(t) = task.take() {
+                        t.abort();
+                    }
+                    *st = PairState::Idle;
+                }
+                _ => {}
+            }
+        }
+        self.pair_status()
+    }
 }

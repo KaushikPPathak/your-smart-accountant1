@@ -19,7 +19,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ALPN: &[u8] = b"acct-sync/1";
@@ -51,7 +51,8 @@ pub(crate) fn algs() -> rustls::crypto::WebPkiSupportedAlgorithms {
     provider().signature_verification_algorithms
 }
 
-fn pin(peers: &Peers, der: &[u8]) -> Result<(), rustls::Error> {
+fn pin(peers: &RwLock<Peers>, der: &[u8]) -> Result<(), rustls::Error> {
+    let peers = peers.read().map_err(|_| rustls::Error::General("peer list unavailable".into()))?;
     if peers.contains(&device_id_of(der)) {
         Ok(())
     } else {
@@ -60,7 +61,7 @@ fn pin(peers: &Peers, der: &[u8]) -> Result<(), rustls::Error> {
 }
 
 #[derive(Debug)]
-struct PinnedServer(Arc<Peers>);
+struct PinnedServer(Arc<RwLock<Peers>>);
 
 impl ServerCertVerifier for PinnedServer {
     fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _i: &[CertificateDer<'_>], _n: &ServerName<'_>, _o: &[u8], _now: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
@@ -79,7 +80,7 @@ impl ServerCertVerifier for PinnedServer {
 }
 
 #[derive(Debug)]
-struct PinnedClient(Arc<Peers>);
+struct PinnedClient(Arc<RwLock<Peers>>);
 
 impl ClientCertVerifier for PinnedClient {
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
@@ -100,7 +101,7 @@ impl ClientCertVerifier for PinnedClient {
     }
 }
 
-fn server_config(id: &Identity, peers: Arc<Peers>) -> Result<ServerConfig, TransportError> {
+fn server_config(id: &Identity, peers: Arc<RwLock<Peers>>) -> Result<ServerConfig, TransportError> {
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(setup)?
@@ -111,7 +112,7 @@ fn server_config(id: &Identity, peers: Arc<Peers>) -> Result<ServerConfig, Trans
     Ok(ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).map_err(setup)?)))
 }
 
-fn client_config(id: &Identity, peers: Arc<Peers>) -> Result<ClientConfig, TransportError> {
+fn client_config(id: &Identity, peers: Arc<RwLock<Peers>>) -> Result<ClientConfig, TransportError> {
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(setup)?
@@ -152,13 +153,13 @@ pub struct PcNode {
 
 struct PcContext {
     identity: Identity,
-    peers: Arc<Peers>,
+    peers: Arc<RwLock<Peers>>,
     store: Arc<Mutex<Store>>,
 }
 
 impl PcNode {
     pub fn bind(identity: Identity, peers: Peers, store: Store, addr: SocketAddr) -> Result<PcNode, TransportError> {
-        let peers = Arc::new(peers);
+        let peers = Arc::new(RwLock::new(peers));
         let endpoint = Endpoint::server(server_config(&identity, peers.clone())?, addr).map_err(setup)?;
         Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)) }) })
     }
@@ -166,6 +167,11 @@ impl PcNode {
     /// The store, shared with the local command channel.
     pub fn shared_store(&self) -> Arc<Mutex<Store>> {
         self.ctx.store.clone()
+    }
+
+    /// The live paired-device list. Phones added here can connect at once.
+    pub fn peers_handle(&self) -> Arc<RwLock<Peers>> {
+        self.ctx.peers.clone()
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
@@ -221,7 +227,8 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
     let ctx2 = ctx.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut store = ctx2.store.lock().map_err(|_| "STORE".to_string())?;
-        let r = inbox::receive(&mut store, &*ctx2.peers, &env, &sig, now_ms());
+        let peers = ctx2.peers.read().map_err(|_| "STORE".to_string())?;
+        let r = inbox::receive(&mut store, &*peers, &env, &sig, now_ms());
         r.map(|r| r.receipt).map_err(|e| reason_of(&e))
     })
     .await;
@@ -257,7 +264,7 @@ pub struct PhoneClient {
 impl PhoneClient {
     pub fn bind(identity: Identity, peers: Peers, addr: SocketAddr) -> Result<PhoneClient, TransportError> {
         let mut endpoint = Endpoint::client(addr).map_err(setup)?;
-        endpoint.set_default_client_config(client_config(&identity, Arc::new(peers.clone()))?);
+        endpoint.set_default_client_config(client_config(&identity, Arc::new(RwLock::new(peers.clone())))?);
         Ok(PhoneClient { endpoint, identity, peers })
     }
 
