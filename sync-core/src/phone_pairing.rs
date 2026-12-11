@@ -5,9 +5,9 @@
 use crate::cbor::{self, Value};
 use crate::identity::Identity;
 use crate::pair_channel::{pair_with_pc, PairError, PairedPeer};
+use iroh::EndpointAddr;
 use crate::pairing::PairingIdentity;
 use crate::protocol::{bytes_field, field};
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -103,7 +103,7 @@ impl PhonePairing {
     }
 
     /// Start pairing with the PC at `pc_addr`. Must be called inside a Tokio runtime.
-    pub fn start(&self, pc_addr: SocketAddr) -> Result<(), String> {
+    pub fn start(&self, ticket: EndpointAddr) -> Result<(), String> {
         {
             let mut st = self.state.lock().map_err(|_| "STORE".to_string())?;
             if matches!(*st, State::Connecting { .. } | State::ShowCode { .. }) {
@@ -111,12 +111,18 @@ impl PhonePairing {
             }
             *st = State::Connecting { task: None };
         }
+        // Where the PC was reached on the LAN, with the sync port. Empty if the ticket had no address.
+        let address = crate::ticket::direct_addr(&ticket)
+            .map(|mut a| {
+                a.set_port(crate::transport::SYNC_PORT);
+                a.to_string()
+            })
+            .unwrap_or_default();
         let identity = self.identity.clone();
         let state = self.state.clone();
         let record = self.record.clone();
         let task = tokio::spawn(async move {
-            let address = pc_addr.to_string();
-            let result = pair_with_pc(&identity, pc_addr, |words| {
+            let result = pair_with_pc(&identity, ticket, |words| {
                 let owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 if let Ok(mut st) = state.lock() {

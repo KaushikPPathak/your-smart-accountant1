@@ -9,7 +9,7 @@ export interface PcPairReply {
   state?: PcPairState;
   words?: string[];
   pair_port?: number;
-  pair_addr?: string;
+  ticket?: string;
   device_id?: string;
   reason?: string;
   error?: string;

@@ -57,7 +57,7 @@ export function DirectPairingCard() {
       try {
         const s = await pcPair("pc_pair_status");
         setReply(s);
-        if (s.pair_addr) setAddr(s.pair_addr);
+        if (s.ticket) setAddr(s.ticket);
       } catch {
         /* the next tick tries again */
       }
@@ -72,7 +72,7 @@ export function DirectPairingCard() {
     try {
       const r = await pcPair("pc_pair_start");
       setReply(r);
-      if (r.pair_addr) setAddr(r.pair_addr);
+      if (r.ticket) setAddr(r.ticket);
       if (!r.ok) toast.error(describePairProblem(r.error));
     } finally {
       setBusy(false);
@@ -133,7 +133,7 @@ export function DirectPairingCard() {
           <div className="space-y-2">
             {addr && (
               <p className="text-sm">
-                On the phone, enter this address: <span className="font-mono font-semibold">{addr}</span>
+                On the phone, enter this code: <span className="font-mono font-semibold break-all">{addr}</span>
               </p>
             )}
             <div className="flex items-center gap-2 text-sm">

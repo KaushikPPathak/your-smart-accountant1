@@ -2,11 +2,9 @@
 //! the phone pairing service in `sync-core`, and replies in the same shape the PC
 //! app uses, so one set of UI helpers serves both.
 
-use std::net::SocketAddr;
 use std::sync::Mutex;
 use sync_core::identity::Identity;
 use sync_core::keystore::KeyProtector;
-use sync_core::pair_channel::PAIR_PORT;
 use sync_core::phone_pairing::{PhonePairing, Snapshot};
 use sync_ipc::pairing_cmd::PairReply;
 use tauri::{AppHandle, Manager};
@@ -28,11 +26,11 @@ impl KeyProtector for AppPrivateKey {
 }
 
 fn reply(state: &str) -> PairReply {
-    PairReply { ok: true, state: Some(state.into()), words: None, pair_port: None, pair_addr: None, device_id: None, reason: None, error: None }
+    PairReply { ok: true, state: Some(state.into()), words: None, pair_port: None, ticket: None, device_id: None, reason: None, error: None }
 }
 
 fn error(code: &str) -> PairReply {
-    PairReply { ok: false, state: None, words: None, pair_port: None, pair_addr: None, device_id: None, reason: None, error: Some(code.into()) }
+    PairReply { ok: false, state: None, words: None, pair_port: None, ticket: None, device_id: None, reason: None, error: Some(code.into()) }
 }
 
 fn to_reply(s: Snapshot) -> PairReply {
@@ -45,11 +43,9 @@ fn to_reply(s: Snapshot) -> PairReply {
     }
 }
 
-/// "192.168.1.20" means port 47471; "192.168.1.20:47471" is taken as given.
-fn parse_address(text: &str) -> Result<SocketAddr, String> {
-    let t = text.trim();
-    let with_port = if t.contains(':') { t.to_string() } else { format!("{t}:{PAIR_PORT}") };
-    with_port.parse().map_err(|_| "BAD_ADDRESS".to_string())
+/// Read the ticket the PC shows. Spaces and dashes are allowed.
+fn parse_ticket(text: &str) -> Result<iroh::EndpointAddr, String> {
+    sync_core::ticket::decode(text).map_err(|_| "BAD_TICKET".to_string())
 }
 
 fn with_pairing<T>(app: &AppHandle, f: impl FnOnce(&PhonePairing) -> T) -> Result<T, String> {
@@ -68,11 +64,11 @@ fn with_pairing<T>(app: &AppHandle, f: impl FnOnce(&PhonePairing) -> T) -> Resul
 
 #[tauri::command]
 pub async fn phone_pair_start(app: AppHandle, pc_address: String) -> PairReply {
-    let addr = match parse_address(&pc_address) {
-        Ok(a) => a,
+    let ticket = match parse_ticket(&pc_address) {
+        Ok(t) => t,
         Err(code) => return error(&code),
     };
-    match with_pairing(&app, |p| p.start(addr)) {
+    match with_pairing(&app, |p| p.start(ticket)) {
         Ok(Ok(())) => reply("waiting"),
         Ok(Err(code)) | Err(code) => error(&code),
     }

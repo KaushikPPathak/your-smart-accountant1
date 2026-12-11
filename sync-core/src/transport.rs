@@ -44,17 +44,6 @@ fn io_err<E: std::fmt::Debug>(e: E) -> TransportError {
     TransportError::Connect(format!("{e:?}"))
 }
 
-/// The ring provider for the QUIC pairing channel (sync itself uses iroh's TLS).
-/// The deprecation note is about post-quantum key exchange, which this protocol does not use.
-#[allow(deprecated)]
-pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
-}
-
-pub(crate) fn algs() -> rustls::crypto::WebPkiSupportedAlgorithms {
-    provider().signature_verification_algorithms
-}
-
 
 /// The iroh secret key for this device. Its seed is the Ed25519 seed inside the
 /// identity, so the iroh endpoint id equals the device's sign public key.

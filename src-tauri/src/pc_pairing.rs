@@ -10,7 +10,7 @@ fn error_reply(code: &str) -> PairReply {
         state: None,
         words: None,
         pair_port: None,
-        pair_addr: None,
+        ticket: None,
         device_id: None,
         reason: None,
         error: Some(code.to_string()),

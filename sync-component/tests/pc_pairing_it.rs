@@ -58,7 +58,7 @@ fn service(name: &str, peers: Arc<RwLock<Peers>>) -> (PcService, Identity, DataD
     std::fs::create_dir_all(&d.0).unwrap();
     let pc = Identity::generate("pc.test").unwrap();
     let store = Store::open(&d.0.join("books.db"), &[3u8; 32]).unwrap();
-    let addr: SocketAddr = LOOPBACK.parse().unwrap();
+    let addr = free_loopback();
     let svc = PcService::new(d.clone(), pc.clone(), peers, Arc::new(Mutex::new(store)), addr);
     (svc, pc, d)
 }
@@ -71,15 +71,11 @@ async fn owner_accepts_and_the_phone_is_saved_and_recognised() {
 
     let started = ask(&svc, "pair_start", vec![]);
     assert_eq!(state(&started), "waiting");
-    let port = match get(&started, "pair_port") {
-        Some(Value::Int(p)) => *p as u16,
-        _ => panic!("no port"),
-    };
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let ticket = ticket_from(&started);
 
     let phone_side = tokio::spawn({
         let phone = phone.clone();
-        async move { pair_with_pc(&phone, addr, |_| async { true }).await }
+        async move { pair_with_pc(&phone, ticket.clone(), |_| async { true }).await }
     });
 
     let shown = wait_for(&svc, "show_code").await;
@@ -108,14 +104,10 @@ async fn owner_rejecting_leaves_no_phone_paired() {
     let (svc, _pc, d) = service("reject", peers.clone());
     let phone = Identity::generate("phone.test").unwrap();
     let started = ask(&svc, "pair_start", vec![]);
-    let port = match get(&started, "pair_port") {
-        Some(Value::Int(p)) => *p as u16,
-        _ => panic!("no port"),
-    };
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let ticket = ticket_from(&started);
     let phone_side = tokio::spawn({
         let phone = phone.clone();
-        async move { pair_with_pc(&phone, addr, |_| async { true }).await }
+        async move { pair_with_pc(&phone, ticket.clone(), |_| async { true }).await }
     });
     wait_for(&svc, "show_code").await;
     ask(&svc, "pair_decide", vec![("accept", Value::Bool(false))]);
@@ -165,18 +157,14 @@ async fn a_phone_paired_now_can_sync_without_a_restart() {
     let live_peers = node.peers_handle();
     tokio::spawn(node.run());
 
-    let pair_addr: SocketAddr = LOOPBACK.parse().unwrap();
+    let pair_addr = free_loopback();
     let svc = PcService::new(d.clone(), pc.clone(), live_peers, shared_store, pair_addr);
 
     let started = ask(&svc, "pair_start", vec![]);
-    let port = match get(&started, "pair_port") {
-        Some(Value::Int(p)) => *p as u16,
-        _ => panic!("no port"),
-    };
+    let ticket = ticket_from(&started);
     let phone_side = tokio::spawn({
         let phone = phone.clone();
-        let pair_to: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-        async move { pair_with_pc(&phone, pair_to, |_| async { true }).await }
+        async move { pair_with_pc(&phone, ticket.clone(), |_| async { true }).await }
     });
     wait_for(&svc, "show_code").await;
     ask(&svc, "pair_decide", vec![("accept", Value::Bool(true))]);
@@ -195,4 +183,18 @@ async fn a_phone_paired_now_can_sync_without_a_restart() {
     );
     let receipt = client.send(sync_addr, &pc.device_id, &env, &sig).await.expect("synced right after pairing");
     assert_eq!(receipt.acked_msg_id, "m-new");
+}
+
+/// The pairing ticket in the PC's reply, decoded as the phone would decode it.
+fn ticket_from(reply: &[(String, Value)]) -> iroh::EndpointAddr {
+    match get(reply, "ticket") {
+        Some(Value::Text(t)) => sync_core::ticket::decode(t).expect("ticket decodes"),
+        _ => panic!("reply has no ticket"),
+    }
+}
+
+/// A loopback address with a port that is free right now, so the ticket can name it.
+fn free_loopback() -> SocketAddr {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    s.local_addr().expect("addr")
 }

@@ -23,9 +23,9 @@ export async function phonePairCancel(): Promise<PcPairReply> {
   return invoke<PcPairReply>("phone_pair_cancel");
 }
 
-/** Shown when the PC address is not usable. */
+/** Shown when the pairing code is not usable. */
 export function describeAddressProblem(code?: string): string {
-  return code === "BAD_ADDRESS" ? "Enter the PC's address, for example 192.168.1.20." : "";
+  return code === "BAD_TICKET" ? "That code is not valid. Copy the code shown on the PC again." : "";
 }
 
 /** Result of queueing a voucher or syncing with the PC. */

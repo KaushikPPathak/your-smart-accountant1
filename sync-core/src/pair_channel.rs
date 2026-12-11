@@ -18,20 +18,14 @@
 use crate::cbor::{self, Value};
 use crate::identity::Identity;
 use crate::pairing::{self, PairingIdentity, PairingSession, Role, Status};
-use crate::transport::{algs, provider};
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::{ClientConfig, Endpoint, RecvStream, SendStream, ServerConfig};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use iroh::endpoint::{presets, Endpoint, RecvStream, SendStream};
+use iroh::{EndpointAddr, SecretKey};
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
-pub const PAIR_ALPN: &[u8] = b"acct-pair/1";
+pub const PAIR_ALPN: &[u8] = b"acct-pair/2";
 /// UDP port the PC listens on for pairing. The PC firewall rule opens this port.
 pub const PAIR_PORT: u16 = 47471;
-pub const PAIR_SERVER_NAME: &str = "accounting-pair";
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_FRAME: usize = 64 * 1024;
 
@@ -144,28 +138,42 @@ fn abort_value() -> Value {
     map(vec![("kind", Value::Text("abort".into()))])
 }
 
-/// The PC side. Listens for one phone at a time.
+/// The PC side. Listens for one phone at a time on its own pairing endpoint.
+///
+/// The pairing endpoint has its own temporary key, not the device key. The phone
+/// learns the device keys from the signed hello, and the six words and the
+/// confirmations bind them, so the connection itself needs no trusted identity.
 pub struct PairingListener {
     endpoint: Endpoint,
     identity: Identity,
 }
 
 impl PairingListener {
-    pub fn bind(identity: Identity, addr: SocketAddr) -> Result<PairingListener, PairError> {
-        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(|e| PairError::Setup(e.to_string()))?
-            .with_no_client_auth()
-            .with_single_cert(vec![identity.cert()], identity.key())
-            .map_err(|e| PairError::Setup(e.to_string()))?;
-        tls.alpn_protocols = vec![PAIR_ALPN.to_vec()];
-        let cfg = ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).map_err(|e| PairError::Setup(e.to_string()))?));
-        let endpoint = Endpoint::server(cfg, addr).map_err(|e| PairError::Setup(e.to_string()))?;
+    pub async fn bind(identity: Identity, addr: SocketAddr) -> Result<PairingListener, PairError> {
+        Self::bind_with_key(identity, SecretKey::generate(), addr).await
+    }
+
+    /// Bind with a key made by the caller, so the ticket can be shown before binding finishes.
+    pub async fn bind_with_key(identity: Identity, key: SecretKey, addr: SocketAddr) -> Result<PairingListener, PairError> {
+        let endpoint = Endpoint::builder(presets::N0)
+            .secret_key(key)
+            .alpns(vec![PAIR_ALPN.to_vec()])
+            .bind_addr(addr)
+            .map_err(|e| PairError::Setup(format!("{e:?}")))?
+            .bind()
+            .await
+            .map_err(|e| PairError::Setup(format!("{e:?}")))?;
         Ok(PairingListener { endpoint, identity })
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.endpoint.local_addr()
+        self.endpoint.bound_sockets().into_iter().next().ok_or_else(|| std::io::Error::other("not bound"))
+    }
+
+    /// The pairing ticket to show the owner: this pairing endpoint's id and the PC's LAN address.
+    pub fn ticket(&self, lan: SocketAddr) -> String {
+        let id = *self.endpoint.id().as_bytes();
+        crate::ticket::encode(&id, Some(lan))
     }
 
     /// Wait for one phone and pair with it. `confirm` gets the six words and returns
@@ -175,10 +183,10 @@ impl PairingListener {
         F: FnOnce(&[&str; 6]) -> Fut,
         Fut: std::future::Future<Output = bool>,
     {
-        tokio::time::timeout(PAIR_TIMEOUT, async {
+        let result = tokio::time::timeout(PAIR_TIMEOUT, async {
             let incoming = self.endpoint.accept().await.ok_or(PairError::Connect("listener closed".into()))?;
-            let conn = incoming.await.map_err(|e| PairError::Connect(e.to_string()))?;
-            let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| PairError::Connect(e.to_string()))?;
+            let conn = incoming.await.map_err(|e| PairError::Connect(format!("{e:?}")))?;
+            let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| PairError::Connect(format!("{e:?}")))?;
 
             let own = own_identity(&self.identity);
             let mut session = PairingSession::new(Role::Pc, own.clone()).map_err(PairError::Session)?;
@@ -192,7 +200,14 @@ impl PairingListener {
                 conn.closed().await;
                 return Err(PairError::Rejected);
             }
-            let phone_tag = read_confirm(&mut recv).await?;
+            let phone_tag = match read_confirm(&mut recv).await {
+                Ok(tag) => tag,
+                Err(e) => {
+                    // The phone aborted. Close now so it does not wait for an idle timeout.
+                    conn.close(0u32.into(), b"aborted");
+                    return Err(e);
+                }
+            };
             if !session.receive_peer_confirm(&phone_tag) {
                 let _ = write_frame(&mut send, &abort_value()).await;
                 send.finish().ok();
@@ -212,86 +227,72 @@ impl PairingListener {
             Ok(PairedPeer { identity: phone, token })
         })
         .await
-        .map_err(|_| PairError::Timeout)?
+        .map_err(|_| PairError::Timeout)
+        .and_then(|r| r);
+        // Closing the endpoint sends any queued close frame before the process moves on.
+        self.endpoint.close().await;
+        result
     }
 }
 
-/// Accepts any server certificate. Only used for the unauthenticated pairing
-/// connection; the handshake signature is still checked, and the owners' words
-/// are what authenticate the connection.
-#[derive(Debug)]
-struct AnyPairingServer;
-
-impl ServerCertVerifier for AnyPairingServer {
-    fn verify_server_cert(&self, _e: &CertificateDer<'_>, _i: &[CertificateDer<'_>], _n: &ServerName<'_>, _o: &[u8], _now: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(m, c, d, &algs())
-    }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(m, c, d, &algs())
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        algs().supported_schemes()
-    }
-}
-
-/// The phone side. Connects to the PC's pairing address and pairs.
-pub async fn pair_with_pc<F, Fut>(identity: &Identity, addr: SocketAddr, confirm: F) -> Result<PairedPeer, PairError>
+/// The phone side. Connects to the PC's pairing ticket and pairs.
+///
+/// The connection is closed on every outcome. In iroh, dropping a connection does
+/// not close it, and the PC waits for the phone to close after a decision.
+pub async fn pair_with_pc<F, Fut>(identity: &Identity, ticket: EndpointAddr, confirm: F) -> Result<PairedPeer, PairError>
 where
     F: FnOnce(&[&str; 6]) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    tokio::time::timeout(PAIR_TIMEOUT, async {
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(|e| PairError::Setup(e.to_string()))?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyPairingServer))
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![PAIR_ALPN.to_vec()];
-        let mut endpoint = Endpoint::client("0.0.0.0:0".parse().expect("valid address")).map_err(|e| PairError::Setup(e.to_string()))?;
-        endpoint.set_default_client_config(ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).map_err(|e| PairError::Setup(e.to_string()))?)));
+    let endpoint = Endpoint::builder(presets::N0)
+        .alpns(vec![PAIR_ALPN.to_vec()])
+        .bind()
+        .await
+        .map_err(|e| PairError::Setup(format!("{e:?}")))?;
+    let conn = endpoint.connect(ticket, PAIR_ALPN).await.map_err(|e| PairError::Connect(format!("{e:?}")))?;
+    let result = tokio::time::timeout(PAIR_TIMEOUT, phone_session(&conn, identity, confirm))
+        .await
+        .map_err(|_| PairError::Timeout)
+        .and_then(|r| r);
+    conn.close(0u32.into(), b"done");
+    endpoint.close().await;
+    result
+}
 
-        let conn = endpoint
-            .connect(addr, PAIR_SERVER_NAME)
-            .map_err(|e| PairError::Connect(e.to_string()))?
-            .await
-            .map_err(|e| PairError::Connect(e.to_string()))?;
-        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| PairError::Connect(e.to_string()))?;
+async fn phone_session<F, Fut>(conn: &iroh::endpoint::Connection, identity: &Identity, confirm: F) -> Result<PairedPeer, PairError>
+where
+    F: FnOnce(&[&str; 6]) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| PairError::Connect(format!("{e:?}")))?;
 
-        let own = own_identity(identity);
-        let mut session = PairingSession::new(Role::Phone, own.clone()).map_err(PairError::Session)?;
-        write_frame(&mut send, &hello_value(&own, session.public_key())).await?;
-        let (pc, pc_eph) = read_hello(&mut recv).await?;
-        let words = session.set_peer(&pc_eph, pc.clone()).map_err(PairError::Session)?;
+    let own = own_identity(identity);
+    let mut session = PairingSession::new(Role::Phone, own.clone()).map_err(PairError::Session)?;
+    write_frame(&mut send, &hello_value(&own, session.public_key())).await?;
+    let (pc, pc_eph) = read_hello(&mut recv).await?;
+    let words = session.set_peer(&pc_eph, pc.clone()).map_err(PairError::Session)?;
 
-        if !confirm(&words).await {
-            let _ = write_frame(&mut send, &abort_value()).await;
-            send.finish().ok();
-            conn.closed().await;
-            return Err(PairError::Rejected);
-        }
-        let phone_tag = session.confirm_local().map_err(PairError::Session)?;
-        write_frame(&mut send, &confirm_value(phone_tag)).await?;
-        let pc_tag = read_confirm(&mut recv).await?;
-        if !session.receive_peer_confirm(&pc_tag) {
-            return Err(PairError::Protocol("PC_CONFIRM_INVALID"));
-        }
-        if session.status() != Status::Paired {
-            return Err(PairError::Protocol("NOT_PAIRED"));
-        }
-        let token_v = read_frame(&mut recv).await?;
-        let m = fields(&token_v)?;
-        if kind_of(m)? != "token" {
-            return Err(PairError::Protocol("EXPECTED_TOKEN"));
-        }
-        let raw = crate::protocol::bytes_field(m, "token").map_err(|_| PairError::Protocol("TOKEN_FIELDS"))?;
-        let token: [u8; 32] = raw.try_into().map_err(|_| PairError::Protocol("TOKEN_LENGTH"))?;
-        conn.close(0u32.into(), b"paired");
-        Ok(PairedPeer { identity: pc, token })
-    })
-    .await
-    .map_err(|_| PairError::Timeout)?
+    if !confirm(&words).await {
+        let _ = write_frame(&mut send, &abort_value()).await;
+        send.finish().ok();
+        conn.closed().await;
+        return Err(PairError::Rejected);
+    }
+    let phone_tag = session.confirm_local().map_err(PairError::Session)?;
+    write_frame(&mut send, &confirm_value(phone_tag)).await?;
+    let pc_tag = read_confirm(&mut recv).await?;
+    if !session.receive_peer_confirm(&pc_tag) {
+        return Err(PairError::Protocol("PC_CONFIRM_INVALID"));
+    }
+    if session.status() != Status::Paired {
+        return Err(PairError::Protocol("NOT_PAIRED"));
+    }
+    let token_v = read_frame(&mut recv).await?;
+    let m = fields(&token_v)?;
+    if kind_of(m)? != "token" {
+        return Err(PairError::Protocol("EXPECTED_TOKEN"));
+    }
+    let raw = crate::protocol::bytes_field(m, "token").map_err(|_| PairError::Protocol("TOKEN_FIELDS"))?;
+    let token: [u8; 32] = raw.try_into().map_err(|_| PairError::Protocol("TOKEN_LENGTH"))?;
+    Ok(PairedPeer { identity: pc, token })
 }

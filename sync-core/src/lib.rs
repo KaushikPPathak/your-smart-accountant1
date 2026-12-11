@@ -14,4 +14,5 @@ pub mod pairing;
 pub mod phone_pairing;
 pub mod protocol;
 pub mod service_identity;
+pub mod ticket;
 pub mod transport;

@@ -7,6 +7,10 @@ fn loopback() -> std::net::SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
 
+fn ticket_of(listener: &PairingListener, addr: std::net::SocketAddr) -> iroh::EndpointAddr {
+    sync_core::ticket::decode(&listener.ticket(addr)).expect("ticket decodes")
+}
+
 async fn bounded<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(20), f).await.expect("pairing did not finish")
 }
@@ -15,13 +19,13 @@ async fn bounded<T>(f: impl std::future::Future<Output = T>) -> T {
 async fn both_owners_confirm_and_each_side_learns_the_other() {
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
-    let listener = PairingListener::bind(pc.clone(), loopback()).unwrap();
+    let listener = PairingListener::bind(pc.clone(), loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
 
     let (pc_result, phone_result) = bounded(async {
         tokio::join!(
             listener.pair_one(|_| async { true }),
-            pair_with_pc(&phone, addr, |_| async { true })
+            pair_with_pc(&phone, ticket_of(&listener, addr), |_| async { true })
         )
     })
     .await;
@@ -39,11 +43,11 @@ async fn both_owners_confirm_and_each_side_learns_the_other() {
 async fn phone_owner_rejecting_stops_both_sides() {
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
-    let listener = PairingListener::bind(pc.clone(), loopback()).unwrap();
+    let listener = PairingListener::bind(pc.clone(), loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
 
     let (pc_result, phone_result) = bounded(async {
-        tokio::join!(listener.pair_one(|_| async { true }), pair_with_pc(&phone, addr, |_| async { false }))
+        tokio::join!(listener.pair_one(|_| async { true }), pair_with_pc(&phone, ticket_of(&listener, addr), |_| async { false }))
     })
     .await;
 
@@ -55,11 +59,11 @@ async fn phone_owner_rejecting_stops_both_sides() {
 async fn pc_owner_rejecting_stops_the_phone() {
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
-    let listener = PairingListener::bind(pc.clone(), loopback()).unwrap();
+    let listener = PairingListener::bind(pc.clone(), loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
 
     let (pc_result, phone_result) = bounded(async {
-        tokio::join!(listener.pair_one(|_| async { false }), pair_with_pc(&phone, addr, |_| async { true }))
+        tokio::join!(listener.pair_one(|_| async { false }), pair_with_pc(&phone, ticket_of(&listener, addr), |_| async { true }))
     })
     .await;
 

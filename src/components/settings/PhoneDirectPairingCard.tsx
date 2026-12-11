@@ -1,4 +1,4 @@
-// Android only: pair this phone directly with the PC. Enter the PC's address
+// Android only: pair this phone directly with the PC. Enter the PC's code
 // (shown on the PC's "Pair a phone directly" panel), check the six words match on
 // both screens, then confirm. Sits beside the existing phone pairing card.
 
@@ -98,7 +98,7 @@ export function PhoneDirectPairingCard() {
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          Enter the address shown on the PC's "Pair a phone directly" panel. Confirm only when the six words match on both screens.
+          Enter the code shown on the PC's "Pair a phone directly" panel. Confirm only when the six words match on both screens.
         </p>
 
         {idle && (
@@ -109,7 +109,7 @@ export function PhoneDirectPairingCard() {
             <div className="flex gap-2">
               <Input
                 inputMode="decimal"
-                placeholder="192.168.1.20"
+                placeholder="Paste the code from the PC"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
               />

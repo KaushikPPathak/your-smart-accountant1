@@ -13,6 +13,11 @@ fn dir(name: &str) -> PathBuf {
     p
 }
 
+/// The ticket the PC would show for this listener, decoded as the phone would.
+fn ticket_of(listener: &PairingListener, addr: std::net::SocketAddr) -> iroh::EndpointAddr {
+    sync_core::ticket::decode(&listener.ticket(addr)).expect("ticket decodes")
+}
+
 async fn wait_for(phone: &PhonePairing, want: impl Fn(&Snapshot) -> bool) -> Snapshot {
     for _ in 0..400 {
         let s = phone.snapshot();
@@ -29,12 +34,13 @@ async fn accepted_pairing_keeps_the_pc_on_the_phone() {
     let d = dir("accept");
     let pc = Identity::generate("pc.test").unwrap();
     let phone_id = Identity::generate("phone.test").unwrap();
-    let listener = PairingListener::bind(pc.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = PairingListener::bind(pc.clone(), "127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let ticket = ticket_of(&listener, addr);
     let phone = PhonePairing::new(phone_id.clone(), d.join("pc.cbor"));
 
     let pc_side = tokio::spawn(async move { listener.pair_one(|_| async { true }).await });
-    phone.start(addr).unwrap();
+    phone.start(ticket.clone()).unwrap();
     let shown = wait_for(&phone, |s| matches!(s, Snapshot::ShowCode { .. })).await;
     assert!(matches!(shown, Snapshot::ShowCode { ref words } if words.len() == 6));
     phone.decide(true).unwrap();
@@ -53,12 +59,13 @@ async fn accepted_pairing_keeps_the_pc_on_the_phone() {
 async fn rejected_pairing_keeps_nothing() {
     let d = dir("reject");
     let pc = Identity::generate("pc.test").unwrap();
-    let listener = PairingListener::bind(pc.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = PairingListener::bind(pc.clone(), "127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let ticket = ticket_of(&listener, addr);
     let phone = PhonePairing::new(Identity::generate("phone.test").unwrap(), d.join("pc.cbor"));
 
     let pc_side = tokio::spawn(async move { listener.pair_one(|_| async { true }).await });
-    phone.start(addr).unwrap();
+    phone.start(ticket.clone()).unwrap();
     wait_for(&phone, |s| matches!(s, Snapshot::ShowCode { .. })).await;
     phone.decide(false).unwrap();
     let failed = wait_for(&phone, |s| matches!(s, Snapshot::Failed { .. })).await;
@@ -73,10 +80,11 @@ async fn second_start_and_early_decide_are_refused() {
     let phone = PhonePairing::new(Identity::generate("phone.test").unwrap(), d.join("pc.cbor"));
     assert_eq!(phone.decide(true), Err("NOT_SHOWING_CODE".into()));
     let pc = Identity::generate("pc.test").unwrap();
-    let listener = PairingListener::bind(pc, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = PairingListener::bind(pc, "127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
-    phone.start(addr).unwrap();
-    assert_eq!(phone.start(addr), Err("ALREADY_PAIRING".into()));
+    let ticket = ticket_of(&listener, addr);
+    phone.start(ticket.clone()).unwrap();
+    assert_eq!(phone.start(ticket.clone()), Err("ALREADY_PAIRING".into()));
     phone.cancel();
     assert_eq!(phone.snapshot(), Snapshot::Idle);
 }

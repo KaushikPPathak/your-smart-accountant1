@@ -145,7 +145,7 @@ pub fn add_paired_phone(dir: &DataDir, phone: &crate::pairing::PairingIdentity) 
 enum PairState {
     #[default]
     Idle,
-    Waiting { port: u16, task: Option<tokio::task::AbortHandle> },
+    Waiting { port: u16, ticket: String, task: Option<tokio::task::AbortHandle> },
     /// Six words are on screen; the owner's decision goes through `decide`.
     ShowCode { words: Vec<String>, decide: Option<tokio::sync::oneshot::Sender<bool>>, task: Option<tokio::task::AbortHandle> },
     Paired { device_id: String },
@@ -160,6 +160,7 @@ pub struct PcService {
     store: Arc<Mutex<Store>>,
     pair: Arc<Mutex<PairState>>,
     pair_addr: SocketAddr,
+    pair_port: u16,
 }
 
 fn reply(entries: Vec<(&str, Value)>) -> Vec<u8> {
@@ -177,7 +178,7 @@ fn record_phone(dir: &DataDir, peers: &RwLock<Peers>, phone: &PairingIdentity) -
 
 impl PcService {
     pub fn new(dir: DataDir, identity: Identity, peers: Arc<RwLock<Peers>>, store: Arc<Mutex<Store>>, pair_addr: SocketAddr) -> PcService {
-        PcService { dir, identity, peers, store, pair: Arc::new(Mutex::new(PairState::Idle)), pair_addr }
+        PcService { dir, identity, peers, store, pair: Arc::new(Mutex::new(PairState::Idle)), pair_port: pair_addr.port(), pair_addr }
     }
 
     /// Answer one request from the app.
@@ -222,28 +223,43 @@ impl PcService {
                 return error_reply("ALREADY_PAIRING");
             }
             // Set Waiting before the task starts, so its first state change cannot be overwritten.
-            *st = PairState::Waiting { port: 0, task: None };
+            *st = PairState::Waiting { port: self.pair_port, ticket: String::new(), task: None };
         }
-        let listener = match PairingListener::bind(self.identity.clone(), self.pair_addr) {
-            Ok(l) => l,
-            Err(_) => {
-                if let Ok(mut st) = self.pair.lock() {
-                    *st = PairState::Failed { reason: "LISTEN_FAILED".into() };
-                }
-                return error_reply("LISTEN_FAILED");
-            }
+        // The key and ticket are made here, so the reply can carry the ticket before the listener is bound.
+        let key = iroh::SecretKey::generate();
+        let id = *key.public().as_bytes();
+        // Advertise the bound IP when it is a real address; otherwise the PC's LAN address.
+        let lan = if self.pair_addr.ip().is_unspecified() {
+            lan_address(self.pair_port).parse::<SocketAddr>().ok()
+        } else {
+            Some(SocketAddr::new(self.pair_addr.ip(), self.pair_port))
         };
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let ticket = sync_core::ticket::encode(&id, lan);
+        if let Ok(mut st) = self.pair.lock() {
+            if let PairState::Waiting { ticket: t, .. } = &mut *st {
+                *t = ticket.clone();
+            }
+        }
+        let identity = self.identity.clone();
+        let bind = self.pair_addr;
         let pair = self.pair.clone();
         let dir = self.dir.clone();
         let peers = self.peers.clone();
         let task = tokio::spawn(async move {
+            let listener = match PairingListener::bind_with_key(identity, key, bind).await {
+                Ok(l) => l,
+                Err(_) => {
+                    if let Ok(mut st) = pair.lock() {
+                        *st = PairState::Failed { reason: "LISTEN_FAILED".into() };
+                    }
+                    return;
+                }
+            };
             let result = listener
                 .pair_one(|words| {
                     let owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     if let Ok(mut st) = pair.lock() {
-                        // The abort handle is filled in by pair_start below; it is not needed here.
                         *st = PairState::ShowCode { words: owned, decide: Some(tx), task: None };
                     }
                     async move { rx.await.unwrap_or(false) }
@@ -264,17 +280,15 @@ impl PcService {
             }
         });
         if let Ok(mut st) = self.pair.lock() {
-            if let PairState::Waiting { task: t, port: p } = &mut *st {
+            if let PairState::Waiting { task: t, .. } = &mut *st {
                 *t = Some(task.abort_handle());
-                *p = port;
             }
         }
-        let addr = lan_address(port);
         reply(vec![
             ("ok", Value::Bool(true)),
             ("state", Value::Text("waiting".into())),
-            ("pair_port", Value::Int(port as i64)),
-            ("pair_addr", Value::Text(addr)),
+            ("pair_port", Value::Int(self.pair_port as i64)),
+            ("ticket", Value::Text(ticket)),
         ])
     }
 
@@ -285,11 +299,11 @@ impl PcService {
         };
         match &*st {
             PairState::Idle => reply(vec![("ok", Value::Bool(true)), ("state", Value::Text("idle".into()))]),
-            PairState::Waiting { port, .. } => reply(vec![
+            PairState::Waiting { port, ticket, .. } => reply(vec![
                 ("ok", Value::Bool(true)),
                 ("state", Value::Text("waiting".into())),
                 ("pair_port", Value::Int(*port as i64)),
-                ("pair_addr", Value::Text(lan_address(*port))),
+                ("ticket", Value::Text(ticket.clone())),
             ]),
             PairState::ShowCode { words, .. } => reply(vec![
                 ("ok", Value::Bool(true)),
