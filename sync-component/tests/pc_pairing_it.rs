@@ -159,7 +159,7 @@ async fn a_phone_paired_now_can_sync_without_a_restart() {
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
     let store = Store::open(&d.0.join("books.db"), &[3u8; 32]).unwrap();
-    let node = PcNode::bind(pc.clone(), Peers::default(), store, LOOPBACK.parse().unwrap()).unwrap();
+    let node = PcNode::bind(pc.clone(), Peers::default(), store, LOOPBACK.parse().unwrap()).await.unwrap();
     let sync_addr = node.local_addr().unwrap();
     let shared_store = node.shared_store();
     let live_peers = node.peers_handle();
@@ -186,7 +186,7 @@ async fn a_phone_paired_now_can_sync_without_a_restart() {
     // The phone now trusts the PC; the PC trusts the phone through the live list.
     let mut phone_peers = Peers::default();
     phone_peers.pair(&pc_identity.identity.device_id, &pc_identity.identity.sign_public_key);
-    let client = PhoneClient::bind(phone.clone(), phone_peers, LOOPBACK.parse().unwrap()).unwrap();
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
     let payload = Value::Map(vec![("draft_id".into(), Value::Text("d-new".into()))]);
     let (env, sig) = build_envelope(
         &EnvelopeFields { msg_id: "m-new", msg_type: "VOUCHER", device_id: &phone.device_id, epoch_id: "epoch-1", seq: 1, from_seq: 1, to_seq: 1 },

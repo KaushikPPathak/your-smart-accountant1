@@ -11,6 +11,7 @@ quinn = { version = "0.11", default-features = false, features = ["rustls-ring",
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+iroh = "1.7"
 sha2 = "0.10"
 sync-ipc = { path = "../sync-ipc" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }

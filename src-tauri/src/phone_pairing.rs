@@ -174,7 +174,7 @@ pub async fn phone_sync_now(app: AppHandle) -> SyncStatus {
     };
     let mut peers = Peers::default();
     peers.pair(&pc.device_id, &pc.sign_public_key);
-    let client = match PhoneClient::bind(identity, peers, "0.0.0.0:0".parse().expect("valid address")) {
+    let client = match PhoneClient::bind(identity, peers).await {
         Ok(c) => c,
         Err(_) => return sync_error("NETWORK_UNAVAILABLE"),
     };

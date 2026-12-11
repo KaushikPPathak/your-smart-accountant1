@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 quinn = { version = "0.11", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+iroh = "1.7"
 sync-core = { path = "../sync-core" }
 sync-ipc = { path = "../sync-ipc" }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

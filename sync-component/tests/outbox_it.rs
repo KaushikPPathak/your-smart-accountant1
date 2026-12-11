@@ -38,10 +38,10 @@ async fn queue_empties_in_order_when_pc_is_up() {
     pc_peers.pair_identity(&phone);
     let mut phone_peers = Peers::default();
     phone_peers.pair_identity(&pc);
-    let node = PcNode::bind(pc.clone(), pc_peers, Store::open(&temp_db("up"), &KEY).unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, Store::open(&temp_db("up"), &KEY).unwrap(), "127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr: SocketAddr = node.local_addr().unwrap();
     tokio::spawn(node.run());
-    let client = PhoneClient::bind(phone.clone(), phone_peers, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
 
     let mut q = Outbox::default();
     // Pushed out of order on purpose; the queue sends by sequence.
@@ -63,7 +63,7 @@ async fn unreachable_pc_keeps_everything_queued() {
     let phone = Identity::generate("phone.test").unwrap();
     let mut phone_peers = Peers::default();
     phone_peers.pair_identity(&pc);
-    let client = PhoneClient::bind(phone.clone(), phone_peers, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
     // Nothing listens on this port.
     let dead: SocketAddr = "127.0.0.1:9".parse().unwrap();
 

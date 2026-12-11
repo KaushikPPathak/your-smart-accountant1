@@ -36,7 +36,7 @@ async fn run() -> Result<(), String> {
     let store = Store::open(&dir.db(), &key).map_err(|e| format!("open books: {e:?}"))?;
 
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], SYNC_PORT));
-    let node = PcNode::bind(identity.clone(), peers.clone(), store, addr).map_err(|e| format!("listen: {e:?}"))?;
+    let node = PcNode::bind(identity.clone(), peers.clone(), store, addr).await.map_err(|e| format!("listen: {e:?}"))?;
     let shared = node.shared_store();
     let live_peers = node.peers_handle();
     tokio::spawn(node.run());

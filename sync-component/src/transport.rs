@@ -1,17 +1,16 @@
 //! The PC side of the sync transport: the listener that accepts phones and
-//! answers their messages with signed receipts. The client side and the
-//! certificate checks are in `sync-core`.
+//! answers their messages with signed receipts. The client side is in `sync-core`.
 
 use crate::cbor::{self, Value};
 use crate::identity::{Identity, Peers};
 use crate::inbox::{self, InboxError};
 use crate::protocol::{self, Envelope};
 use crate::store::Store;
-use quinn::{Connection, Endpoint};
+use iroh::endpoint::{Connection, Endpoint};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use sync_core::transport::{map, peer_device, server_config, setup, MAX_MESSAGE_BYTES};
+use sync_core::transport::{map, open_listener, peer_device_of, MAX_MESSAGE_BYTES};
 
 pub use sync_core::transport::{PhoneClient, TransportError};
 
@@ -45,9 +44,9 @@ struct PcContext {
 }
 
 impl PcNode {
-    pub fn bind(identity: Identity, peers: Peers, store: Store, addr: SocketAddr) -> Result<PcNode, TransportError> {
+    pub async fn bind(identity: Identity, peers: Peers, store: Store, addr: SocketAddr) -> Result<PcNode, TransportError> {
         let peers = Arc::new(RwLock::new(peers));
-        let endpoint = Endpoint::server(server_config(&identity, peers.clone())?, addr).map_err(setup)?;
+        let endpoint = open_listener(&identity, addr).await?;
         Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)) }) })
     }
 
@@ -62,7 +61,7 @@ impl PcNode {
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.endpoint.local_addr()
+        self.endpoint.bound_sockets().into_iter().next().ok_or_else(|| std::io::Error::other("not bound"))
     }
 
     /// Accept connections until the endpoint closes.
@@ -79,9 +78,19 @@ impl PcNode {
 }
 
 async fn serve_connection(conn: Connection, ctx: Arc<PcContext>) {
-    let peer = match peer_device(&conn) {
-        Some(p) => p,
-        None => return,
+    // Only paired phones may connect. Anyone else is closed before any message is read.
+    let peer = {
+        let peers = match ctx.peers.read() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        match peer_device_of(&conn, &peers) {
+            Some(p) => p,
+            None => {
+                conn.close(0u32.into(), b"not paired");
+                return;
+            }
+        }
     };
     while let Ok((mut send, mut recv)) = conn.accept_bi().await {
         let ctx = ctx.clone();
@@ -135,4 +144,3 @@ fn parse_request(bytes: &[u8]) -> Result<(Envelope, Vec<u8>), &'static str> {
     let env = protocol::envelope_from_value(env_v).map_err(|_| "WIRE")?;
     Ok((env, sig))
 }
-

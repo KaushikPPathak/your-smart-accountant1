@@ -1,6 +1,9 @@
-//! Direct device-to-device transport (design v5.2 §5): QUIC with TLS 1.3 and
-//! mutual authentication. Each side accepts only certificates whose device id is
-//! paired. There is no relay: the phone connects to the PC's address.
+//! Direct device-to-device sync transport on iroh.
+//!
+//! Each device's iroh endpoint id is its Ed25519 public key (the same key the
+//! identity already holds), so a connection proves which device is on the other
+//! end. The PC accepts only paired devices. iroh tries a direct route first and
+//! falls back to a relay only when no direct route works.
 //!
 //! Exchange: the phone opens one bidirectional stream, writes one CBOR request
 //! `{env, sig}` and finishes the stream. The PC replies on the same stream with
@@ -8,21 +11,15 @@
 //! bounded by MAX_MESSAGE_BYTES, and the end of the stream marks the frame.
 
 use crate::cbor::{self, Value};
-use crate::identity::{device_id_of, Identity, Peers};
+use crate::identity::{Identity, Peers};
 use crate::protocol::{self, Envelope, Receipt, Signer};
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::{ClientConfig, Connection, Endpoint, ServerConfig};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
+use iroh::endpoint::{presets, Connection, Endpoint};
+use iroh::{EndpointAddr, EndpointId, TransportAddr};
 use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
 
-pub const ALPN: &[u8] = b"acct-sync/1";
-pub const SERVER_NAME: &str = "accounting-sync";
+pub const ALPN: &[u8] = b"acct-sync/2";
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
-/// UDP port the PC listens on for synced messages. Pairing uses `pair_channel::PAIR_PORT`.
+/// UDP port the PC listens on for synced messages.
 pub const SYNC_PORT: u16 = 47470;
 
 #[derive(Debug)]
@@ -39,8 +36,16 @@ pub fn setup<E: std::fmt::Display>(e: E) -> TransportError {
     TransportError::Setup(e.to_string())
 }
 
-/// The ring provider. The deprecation note is about post-quantum key exchange, which this
-/// protocol does not use; ring is the only backend built here.
+fn setup_dbg<E: std::fmt::Debug>(e: E) -> TransportError {
+    TransportError::Setup(format!("{e:?}"))
+}
+
+fn io_err<E: std::fmt::Debug>(e: E) -> TransportError {
+    TransportError::Connect(format!("{e:?}"))
+}
+
+/// The ring provider for the QUIC pairing channel (sync itself uses iroh's TLS).
+/// The deprecation note is about post-quantum key exchange, which this protocol does not use.
 #[allow(deprecated)]
 pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
@@ -50,90 +55,48 @@ pub(crate) fn algs() -> rustls::crypto::WebPkiSupportedAlgorithms {
     provider().signature_verification_algorithms
 }
 
-fn pin(peers: &RwLock<Peers>, der: &[u8]) -> Result<(), rustls::Error> {
-    let peers = peers.read().map_err(|_| rustls::Error::General("peer list unavailable".into()))?;
-    if peers.contains(&device_id_of(der)) {
-        Ok(())
-    } else {
-        Err(rustls::Error::General("certificate is not a paired device".into()))
-    }
-}
 
-#[derive(Debug)]
-struct PinnedServer(Arc<RwLock<Peers>>);
-
-impl ServerCertVerifier for PinnedServer {
-    fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _i: &[CertificateDer<'_>], _n: &ServerName<'_>, _o: &[u8], _now: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
-        pin(&self.0, end_entity)?;
-        Ok(ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(m, c, d, &algs())
-    }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(m, c, d, &algs())
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        algs().supported_schemes()
-    }
-}
-
-#[derive(Debug)]
-struct PinnedClient(Arc<RwLock<Peers>>);
-
-impl ClientCertVerifier for PinnedClient {
-    fn root_hint_subjects(&self) -> &[DistinguishedName] {
-        &[]
-    }
-    fn verify_client_cert(&self, end_entity: &CertificateDer<'_>, _i: &[CertificateDer<'_>], _now: UnixTime) -> Result<ClientCertVerified, rustls::Error> {
-        pin(&self.0, end_entity)?;
-        Ok(ClientCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(m, c, d, &algs())
-    }
-    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(m, c, d, &algs())
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        algs().supported_schemes()
-    }
-}
-
-pub fn server_config(id: &Identity, peers: Arc<RwLock<Peers>>) -> Result<ServerConfig, TransportError> {
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(setup)?
-        .with_client_cert_verifier(Arc::new(PinnedClient(peers)))
-        .with_single_cert(vec![id.cert()], id.key())
+/// The iroh secret key for this device. Its seed is the Ed25519 seed inside the
+/// identity, so the iroh endpoint id equals the device's sign public key.
+pub fn secret_key_of(identity: &Identity) -> Result<iroh::SecretKey, TransportError> {
+    // In PKCS#8 (RFC 8410) the Ed25519 seed is the OCTET STRING after the algorithm id:
+    // 06 03 2b 65 70 (OID 1.3.101.112), 04 22 (wrapper), 04 20 (32-byte seed).
+    const MARKER: [u8; 9] = [0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+    let p = identity.pkcs8();
+    let at = p
+        .windows(MARKER.len())
+        .position(|w| w == MARKER)
+        .ok_or_else(|| TransportError::Setup("device key is not an Ed25519 PKCS#8 key".into()))?;
+    let start = at + MARKER.len();
+    let seed: [u8; 32] = p
+        .get(start..start + 32)
+        .ok_or_else(|| TransportError::Setup("device key is truncated".into()))?
+        .try_into()
         .map_err(setup)?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls).map_err(setup)?)))
+    Ok(iroh::SecretKey::from_bytes(&seed))
 }
 
-pub fn client_config(id: &Identity, peers: Arc<RwLock<Peers>>) -> Result<ClientConfig, TransportError> {
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(setup)?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(PinnedServer(peers)))
-        .with_client_auth_cert(vec![id.cert()], id.key())
-        .map_err(setup)?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls).map_err(setup)?)))
+async fn open_endpoint(identity: &Identity, bind: Option<SocketAddr>) -> Result<Endpoint, TransportError> {
+    let mut builder = Endpoint::builder(presets::N0).secret_key(secret_key_of(identity)?).alpns(vec![ALPN.to_vec()]);
+    if let Some(addr) = bind {
+        builder = builder.bind_addr(addr).map_err(setup_dbg)?;
+    }
+    builder.bind().await.map_err(setup_dbg)
 }
 
+/// The PC's listening endpoint, bound to `addr` (for example 0.0.0.0:47470).
+pub async fn open_listener(identity: &Identity, addr: SocketAddr) -> Result<Endpoint, TransportError> {
+    open_endpoint(identity, Some(addr)).await
+}
+
+/// The paired device whose public key is `key`, if any.
+pub fn device_for_key(peers: &Peers, key: &[u8]) -> Option<String> {
+    peers.entries().into_iter().find(|(_, k)| k.as_slice() == key).map(|(device, _)| device)
+}
 
 pub fn map(entries: Vec<(&str, Value)>) -> Value {
     Value::Map(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
-
-
-pub fn peer_device(conn: &Connection) -> Option<String> {
-    let certs = conn.peer_identity()?.downcast::<Vec<CertificateDer<'static>>>().ok()?;
-    certs.first().map(|c| device_id_of(c))
-}
-
 
 pub struct PhoneClient {
     endpoint: Endpoint,
@@ -142,28 +105,35 @@ pub struct PhoneClient {
 }
 
 impl PhoneClient {
-    pub fn bind(identity: Identity, peers: Peers, addr: SocketAddr) -> Result<PhoneClient, TransportError> {
-        let mut endpoint = Endpoint::client(addr).map_err(setup)?;
-        endpoint.set_default_client_config(client_config(&identity, Arc::new(RwLock::new(peers.clone())))?);
+    /// A client endpoint on an ephemeral port.
+    pub async fn bind(identity: Identity, peers: Peers) -> Result<PhoneClient, TransportError> {
+        let endpoint = open_endpoint(&identity, None).await?;
         Ok(PhoneClient { endpoint, identity, peers })
     }
 
-    /// Send one signed message and return the PC's verified receipt.
+    /// Send one signed message to the PC at `addr` and return its verified receipt.
     pub async fn send(&self, addr: SocketAddr, pc_device_id: &str, env: &Envelope, sig: &[u8]) -> Result<Receipt, TransportError> {
-        let conn = self
-            .endpoint
-            .connect(addr, SERVER_NAME)
-            .map_err(|e| TransportError::Connect(e.to_string()))?
-            .await
-            .map_err(|e| TransportError::Connect(e.to_string()))?;
-        if peer_device(&conn).as_deref() != Some(pc_device_id) {
+        let pc_key = self
+            .peers
+            .entries()
+            .into_iter()
+            .find(|(device, _)| device == pc_device_id)
+            .map(|(_, key)| key)
+            .ok_or(TransportError::BadReceipt("PEER"))?;
+        let key: [u8; 32] = pc_key.as_slice().try_into().map_err(|_| TransportError::BadReceipt("PEER"))?;
+        let id = EndpointId::from_bytes(&key).map_err(|_| TransportError::BadReceipt("PEER"))?;
+        let target = EndpointAddr::from_parts(id, [TransportAddr::Ip(addr)]);
+
+        let conn = self.endpoint.connect(target, ALPN).await.map_err(io_err)?;
+        if device_for_key(&self.peers, conn.remote_id().as_bytes()).as_deref() != Some(pc_device_id) {
+            conn.close(0u32.into(), b"not paired");
             return Err(TransportError::BadReceipt("PEER"));
         }
         let request = cbor::encode(&map(vec![("env", protocol::envelope_to_value(env)), ("sig", Value::Bytes(sig.to_vec()))])).map_err(|_| TransportError::BadReceipt("ENCODE"))?;
-        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| TransportError::Connect(e.to_string()))?;
-        send.write_all(&request).await.map_err(|e| TransportError::Connect(e.to_string()))?;
-        send.finish().map_err(|e| TransportError::Connect(e.to_string()))?;
-        let reply = recv.read_to_end(MAX_MESSAGE_BYTES).await.map_err(|e| TransportError::Connect(e.to_string()))?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
+        send.write_all(&request).await.map_err(io_err)?;
+        send.finish().map_err(io_err)?;
+        let reply = recv.read_to_end(MAX_MESSAGE_BYTES).await.map_err(io_err)?;
         conn.close(0u32.into(), b"done");
 
         let v = cbor::decode(&reply).map_err(|_| TransportError::BadReceipt("NON_CANONICAL"))?;
@@ -195,3 +165,7 @@ impl PhoneClient {
     }
 }
 
+/// The device id of a connection's peer, if that peer is paired.
+pub fn peer_device_of(conn: &Connection, peers: &Peers) -> Option<String> {
+    device_for_key(peers, conn.remote_id().as_bytes())
+}

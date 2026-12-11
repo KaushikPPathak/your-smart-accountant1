@@ -48,11 +48,11 @@ async fn start(name: &str) -> Pair {
     phone_peers.pair_identity(&pc);
 
     let store = Store::open(&temp_db(name), &KEY).unwrap();
-    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap();
     let addr = node.local_addr().unwrap();
     tokio::spawn(node.run());
 
-    let phone_client = PhoneClient::bind(phone.clone(), phone_peers, LOOPBACK.parse().unwrap()).unwrap();
+    let phone_client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
     Pair { pc, phone, addr, phone_client }
 }
 
@@ -82,7 +82,7 @@ async fn unpaired_device_is_refused_at_the_handshake() {
     let stranger = Identity::generate("stranger.test").unwrap();
     let mut peers = Peers::default();
     peers.pair_identity(&p.pc);
-    let client = PhoneClient::bind(stranger.clone(), peers, LOOPBACK.parse().unwrap()).unwrap();
+    let client = PhoneClient::bind(stranger.clone(), peers).await.unwrap();
     let (env, sig) = voucher(&stranger, &stranger.device_id, "m-x", 1, "dx");
     let err = client.send(p.addr, &p.pc.device_id, &env, &sig).await.unwrap_err();
     assert!(matches!(err, TransportError::Connect(_)), "got {err:?}");
@@ -113,11 +113,11 @@ async fn paired_phone_cannot_send_as_another_device() {
     let mut phone2_peers = Peers::default();
     phone2_peers.pair_identity(&pc);
     let store = Store::open(&temp_db("impersonate"), &KEY).unwrap();
-    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap();
     let addr = node.local_addr().unwrap();
     tokio::spawn(node.run());
 
-    let client = PhoneClient::bind(phone2.clone(), phone2_peers, LOOPBACK.parse().unwrap()).unwrap();
+    let client = PhoneClient::bind(phone2.clone(), phone2_peers).await.unwrap();
     // Signed by phone 2's key but claiming phone 1's device id.
     let (env, sig) = voucher(&phone2, &phone1.device_id, "m-evil", 1, "dev");
     let err = client.send(addr, &pc.device_id, &env, &sig).await.unwrap_err();
