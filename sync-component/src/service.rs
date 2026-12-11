@@ -51,27 +51,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Load the PC's identity, or create it once. The private key is stored protected.
 pub fn load_identity(dir: &DataDir, protector: &dyn KeyProtector) -> Result<Identity, String> {
-    let path = dir.identity();
-    if path.exists() {
-        let bytes = fs::read(&path).map_err(|e| io_err("read identity", e))?;
-        let m = match cbor::decode(&bytes).map_err(|_| "identity file is damaged".to_string())? {
-            Value::Map(m) => m,
-            _ => return Err("identity file is damaged".into()),
-        };
-        let cert = bytes_field(&m, "cert").map_err(|_| "identity file is damaged".to_string())?;
-        let wrapped = bytes_field(&m, "pkcs8").map_err(|_| "identity file is damaged".to_string())?;
-        let pkcs8 = protector.unprotect(&wrapped)?;
-        return Identity::from_parts(cert, pkcs8);
-    }
-    let id = Identity::generate("accounting-sync").map_err(|e| format!("make identity: {e}"))?;
-    let wrapped = protector.protect(id.pkcs8())?;
-    let bytes = cbor::encode(&Value::Map(vec![
-        ("cert".into(), Value::Bytes(id.cert_der.clone())),
-        ("pkcs8".into(), Value::Bytes(wrapped)),
-    ]))
-    .map_err(|_| "identity not encodable".to_string())?;
-    write_atomic(&path, &bytes)?;
-    Ok(id)
+    crate::service_identity::load_identity(&dir.identity(), protector, "accounting-sync")
 }
 
 /// Paired devices. A missing file means no phones are paired yet.
@@ -149,7 +129,7 @@ fn status(store: &mut Store, peers: &Peers, identity: &Identity) -> Vec<u8> {
 }
 
 /// UDP port for the pairing connection (`pair_channel.rs`). Separate from the sync port.
-pub const PAIR_PORT: u16 = 47471;
+pub use sync_core::pair_channel::PAIR_PORT;
 
 /// Record a phone that has just completed pairing. Replaces any earlier entry for the same device.
 pub fn add_paired_phone(dir: &DataDir, phone: &crate::pairing::PairingIdentity) -> Result<(), String> {

@@ -29,6 +29,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const PAIR_ALPN: &[u8] = b"acct-pair/1";
+/// UDP port the PC listens on for pairing. The PC firewall rule opens this port.
+pub const PAIR_PORT: u16 = 47471;
 pub const PAIR_SERVER_NAME: &str = "accounting-pair";
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_FRAME: usize = 64 * 1024;

@@ -1,0 +1,19 @@
+[package]
+name = "sync-core"
+version = "0.1.0"
+edition = "2021"
+description = "Phone and PC sync core without a database: identity, protocol, pairing, the phone's network client and send queue. Links on Android."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+quinn = { version = "0.11", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.10"
+sync-ipc = { path = "../sync-ipc" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+
+[lints.rust]
+unsafe_code = "deny"

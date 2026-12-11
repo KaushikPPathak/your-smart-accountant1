@@ -1,0 +1,119 @@
+// Android only: pair this phone directly with the PC. Enter the PC's address
+// (shown on the PC's "Pair a phone directly" panel), check the six words match on
+// both screens, then confirm. Sits beside the existing phone pairing card.
+
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Smartphone, Loader2 } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { isAndroidRuntime } from "@/lib/native-bridge";
+import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
+import { describeAddressProblem, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
+
+export function PhoneDirectPairingCard() {
+  const [address, setAddress] = useState("");
+  const [reply, setReply] = useState<PcPairReply | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isInProgress(reply)) return;
+    const id = window.setInterval(async () => {
+      try {
+        setReply(await phonePairStatus());
+      } catch {
+        /* the next tick tries again */
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [reply]);
+
+  // Restore the state after the screen is reopened.
+  useEffect(() => {
+    if (!isAndroidRuntime()) return;
+    phonePairStatus().then(setReply).catch(() => undefined);
+  }, []);
+
+  if (!isAndroidRuntime()) return null;
+
+  async function run(action: () => Promise<PcPairReply>) {
+    setBusy(true);
+    try {
+      const r = await action();
+      setReply(r);
+      if (!r.ok) toast.error(describeAddressProblem(r.error) || describePairProblem(r.error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const state = reply?.state;
+  const idle = !reply || state === "idle" || state === "failed";
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Smartphone className="h-4 w-4" /> Pair with your PC directly
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Enter the address shown on the PC's "Pair a phone directly" panel. Confirm only when the six words match on both screens.
+        </p>
+
+        {idle && (
+          <>
+            {state === "failed" && reply?.reason && (
+              <p className="text-sm text-destructive">{describePairProblem(reply.reason)}</p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                inputMode="decimal"
+                placeholder="192.168.1.20"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+              <Button onClick={() => run(() => phonePairStart(address))} disabled={busy || !address.trim()}>
+                {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Pair
+              </Button>
+            </div>
+          </>
+        )}
+
+        {state === "waiting" && (
+          <div className="flex items-center gap-2 text-sm">
+            <Loader2 className="h-4 w-4 animate-spin" /> Connecting to the PC…
+            <Button variant="ghost" size="sm" onClick={() => run(phonePairCancel)} disabled={busy}>Cancel</Button>
+          </div>
+        )}
+
+        {needsDecision(reply ?? { ok: false }) && reply?.words && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2 rounded-md border p-3 text-center font-mono text-sm">
+              {reply.words.map((w, i) => (
+                <span key={i}>{w}</span>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <Button onClick={() => run(() => phonePairDecide(true))} disabled={busy}>The codes match</Button>
+              <Button variant="outline" onClick={() => run(() => phonePairDecide(false))} disabled={busy}>They don't match</Button>
+            </div>
+          </div>
+        )}
+
+        {state === "deciding" && (
+          <p className="flex items-center gap-2 text-sm">
+            <Loader2 className="h-4 w-4 animate-spin" /> Finishing pairing…
+          </p>
+        )}
+
+        {state === "paired" && (
+          <p className="text-sm">Paired with your PC. It can now sync with this phone directly.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

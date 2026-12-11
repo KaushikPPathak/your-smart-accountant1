@@ -298,7 +298,7 @@ pub fn envelope_to_value(e: &Envelope) -> Value {
     envelope_body(e)
 }
 
-pub(crate) fn field<'a>(m: &'a [(String, Value)], k: &str) -> Option<&'a Value> {
+pub fn field<'a>(m: &'a [(String, Value)], k: &str) -> Option<&'a Value> {
     m.iter().find(|(x, _)| x == k).map(|(_, v)| v)
 }
 
@@ -316,14 +316,14 @@ fn int_field(m: &[(String, Value)], k: &str) -> Result<i64, ProtocolError> {
     }
 }
 
-pub(crate) fn bytes_field(m: &[(String, Value)], k: &str) -> Result<Vec<u8>, ProtocolError> {
+pub fn bytes_field(m: &[(String, Value)], k: &str) -> Result<Vec<u8>, ProtocolError> {
     match field(m, k) {
         Some(Value::Bytes(b)) => Ok(b.clone()),
         _ => perr("WIRE", "missing or non-bytes field"),
     }
 }
 
-pub(crate) fn hash_field(m: &[(String, Value)], k: &str) -> Result<[u8; 32], ProtocolError> {
+pub fn hash_field(m: &[(String, Value)], k: &str) -> Result<[u8; 32], ProtocolError> {
     bytes_field(m, k)?.try_into().or_else(|_| perr("WIRE", "hash is not 32 bytes"))
 }
 

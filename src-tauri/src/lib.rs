@@ -2,6 +2,7 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 mod pc_pairing;
+mod phone_pairing;
 
 const WEBVIEW_SUBDIR: &str = "EBWebView";
 const WA_WINDOW_LABEL: &str = "whatsapp_web";
@@ -258,6 +259,7 @@ fn with_mobile_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     with_mobile_plugins(tauri::Builder::default())
+        .manage(phone_pairing::PhoneState::default())
         .manage(WhatsAppState {
             last_phone: Mutex::new(None),
         })
@@ -280,6 +282,10 @@ pub fn run() {
             pc_pairing::pc_pair_status,
             pc_pairing::pc_pair_decide,
             pc_pairing::pc_pair_cancel,
+            phone_pairing::phone_pair_start,
+            phone_pairing::phone_pair_status,
+            phone_pairing::phone_pair_decide,
+            phone_pairing::phone_pair_cancel,
         ])
         .setup(|app| {
             let local_data = app.path().local_data_dir()?;

@@ -52,3 +52,4 @@ keystore.properties
 # Rust build output for the sync component
 sync-component/target/
 sync-ipc/target/
+sync-core/target/
