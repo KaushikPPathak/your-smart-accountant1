@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../sync-component/target/release/accounting-sync.exe": "accounting-sync.exe"
+    }
+  }
+}
