@@ -1,15 +1,18 @@
 name: Sync component tests (Windows)
 
-# Runs the PC sync component's Rust tests on Windows, where the logon task,
-# firewall and named-pipe code will run. Runs on pushes and pull requests that
-# touch the component, and on demand.
+# Runs the sync crates' Rust tests on Windows, where the logon task, firewall,
+# DPAPI and named-pipe code run. Covers sync-ipc, sync-core and sync-component.
 on:
   push:
     paths:
+      - "sync-ipc/**"
+      - "sync-core/**"
       - "sync-component/**"
       - ".github/workflows/sync-component-test.yml"
   pull_request:
     paths:
+      - "sync-ipc/**"
+      - "sync-core/**"
       - "sync-component/**"
   workflow_dispatch:
 
@@ -19,9 +22,6 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: sync-component
     steps:
       - uses: actions/checkout@v4
 
@@ -31,10 +31,23 @@ jobs:
       - name: Cache cargo registry & target
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: sync-component -> target
+          workspaces: |
+            sync-ipc -> target
+            sync-core -> target
+            sync-component -> target
 
-      - name: Run tests
+      - name: Test sync-ipc
+        working-directory: sync-ipc
+        run: cargo test --all-targets
+
+      - name: Test sync-core
+        working-directory: sync-core
+        run: cargo test --all-targets
+
+      - name: Test sync-component
+        working-directory: sync-component
         run: cargo test --all-targets
 
       - name: Build the PC sync program
+        working-directory: sync-component
         run: cargo build --bin accounting-sync
