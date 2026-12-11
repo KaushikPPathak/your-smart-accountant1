@@ -17,6 +17,8 @@ pub struct PairedPc {
     pub device_id: String,
     pub sign_public_key: Vec<u8>,
     pub token: [u8; 32],
+    /// Where the PC was reached when pairing (for example 192.168.1.20:47470 is the sync port; see `sync_address`).
+    pub address: String,
 }
 
 pub fn load_paired_pc(path: &Path) -> Result<Option<PairedPc>, String> {
@@ -37,7 +39,11 @@ pub fn load_paired_pc(path: &Path) -> Result<Option<PairedPc>, String> {
         .map_err(|_| "pc record is damaged".to_string())?
         .try_into()
         .map_err(|_| "pc record is damaged".to_string())?;
-    Ok(Some(PairedPc { device_id, sign_public_key, token }))
+    let address = match field(&m, "address") {
+        Some(Value::Text(t)) => t.clone(),
+        _ => return Err("pc record is damaged".into()),
+    };
+    Ok(Some(PairedPc { device_id, sign_public_key, token, address }))
 }
 
 fn save_paired_pc(path: &Path, pc: &PairedPc) -> Result<(), String> {
@@ -45,6 +51,7 @@ fn save_paired_pc(path: &Path, pc: &PairedPc) -> Result<(), String> {
         ("device_id".into(), Value::Text(pc.device_id.clone())),
         ("sign_pub".into(), Value::Bytes(pc.sign_public_key.clone())),
         ("token".into(), Value::Bytes(pc.token.to_vec())),
+        ("address".into(), Value::Text(pc.address.clone())),
     ]))
     .map_err(|_| "pc record not encodable".to_string())?;
     crate::service_identity::write_atomic(path, &bytes)
@@ -83,6 +90,14 @@ impl PhonePairing {
     }
 
     /// The PC this phone is already paired with, if any.
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    pub fn record_path(&self) -> &Path {
+        &self.record
+    }
+
     pub fn paired_pc(&self) -> Result<Option<PairedPc>, String> {
         load_paired_pc(&self.record)
     }
@@ -100,6 +115,7 @@ impl PhonePairing {
         let state = self.state.clone();
         let record = self.record.clone();
         let task = tokio::spawn(async move {
+            let address = pc_addr.to_string();
             let result = pair_with_pc(&identity, pc_addr, |words| {
                 let owned: Vec<String> = words.iter().map(|w| w.to_string()).collect();
                 let (tx, rx) = tokio::sync::oneshot::channel();
@@ -110,7 +126,7 @@ impl PhonePairing {
             })
             .await;
             let next = match result {
-                Ok(peer) => finish(&record, peer),
+                Ok(peer) => finish(&record, peer, address),
                 Err(PairError::Rejected) => State::Failed { reason: "REJECTED".into() },
                 Err(PairError::Timeout) => State::Failed { reason: "TIMEOUT".into() },
                 Err(PairError::Connect(_)) => State::Failed { reason: "UNREACHABLE".into() },
@@ -180,9 +196,9 @@ impl PhonePairing {
     }
 }
 
-fn finish(record: &Path, peer: PairedPeer) -> State {
+fn finish(record: &Path, peer: PairedPeer, address: String) -> State {
     let PairingIdentity { device_id, sign_public_key } = peer.identity;
-    let pc = PairedPc { device_id: device_id.clone(), sign_public_key, token: peer.token };
+    let pc = PairedPc { device_id: device_id.clone(), sign_public_key, token: peer.token, address };
     match save_paired_pc(record, &pc) {
         Ok(()) => State::Paired { device_id },
         Err(reason) => State::Failed { reason },

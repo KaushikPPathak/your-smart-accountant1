@@ -101,3 +101,93 @@ pub async fn phone_pair_cancel(app: AppHandle) -> PairReply {
         Err(code) => error(&code),
     }
 }
+
+/// Result of queueing or sending, as the app shows it.
+#[derive(serde::Serialize)]
+pub struct SyncStatus {
+    pub ok: bool,
+    pub sent: usize,
+    pub pending: usize,
+    pub stopped: Option<String>,
+    pub error: Option<String>,
+}
+
+fn sync_error(code: &str) -> SyncStatus {
+    SyncStatus { ok: false, sent: 0, pending: 0, stopped: None, error: Some(code.into()) }
+}
+
+fn outbox_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|_| "NO_DATA_FOLDER".to_string())?.join("phone-sync").join("outbox.cbor"))
+}
+
+/// Flat JSON object of text, whole numbers and booleans, as the app sends a voucher.
+fn json_to_cbor(obj: serde_json::Map<String, serde_json::Value>) -> Result<sync_core::cbor::Value, String> {
+    use sync_core::cbor::Value;
+    let mut out = Vec::new();
+    for (k, v) in obj {
+        let value = match v {
+            serde_json::Value::String(s) => Value::Text(s),
+            serde_json::Value::Bool(b) => Value::Bool(b),
+            serde_json::Value::Number(n) => Value::Int(n.as_i64().ok_or_else(|| "NOT_A_WHOLE_NUMBER".to_string())?),
+            _ => return Err("UNSUPPORTED_VALUE".into()),
+        };
+        out.push((k, value));
+    }
+    Ok(Value::Map(out))
+}
+
+/// Queue one voucher for the PC. It is signed and saved at once, and sent by `phone_sync_now`.
+#[tauri::command]
+pub async fn phone_queue_voucher(app: AppHandle, msg_id: String, payload: serde_json::Map<String, serde_json::Value>) -> SyncStatus {
+    let value = match json_to_cbor(payload) {
+        Ok(v) => v,
+        Err(code) => return sync_error(&code),
+    };
+    let result = with_pairing(&app, |p| -> Result<usize, String> {
+        let path = outbox_path(&app)?;
+        let mut outbox = sync_core::phone_outbox::PhoneOutbox::open(&path)?;
+        outbox.enqueue(p.identity(), &msg_id, "VOUCHER", &value)?;
+        Ok(outbox.len())
+    });
+    match result {
+        Ok(Ok(pending)) => SyncStatus { ok: true, sent: 0, pending, stopped: None, error: None },
+        Ok(Err(code)) | Err(code) => sync_error(&code),
+    }
+}
+
+/// Send everything queued to the paired PC, in order.
+#[tauri::command]
+pub async fn phone_sync_now(app: AppHandle) -> SyncStatus {
+    use sync_core::identity::Peers;
+    use sync_core::phone_outbox::{sync_address_for, PhoneOutbox};
+    use sync_core::transport::PhoneClient;
+
+    let state = with_pairing(&app, |p| (p.identity().clone(), p.paired_pc()));
+    let (identity, pc) = match state {
+        Ok((id, Ok(Some(pc)))) => (id, pc),
+        Ok((_, Ok(None))) => return sync_error("NOT_PAIRED"),
+        Ok((_, Err(code))) | Err(code) => return sync_error(&code),
+    };
+    let addr = match sync_address_for(&pc.address) {
+        Ok(a) => a,
+        Err(code) => return sync_error(&code),
+    };
+    let mut peers = Peers::default();
+    peers.pair(&pc.device_id, &pc.sign_public_key);
+    let client = match PhoneClient::bind(identity, peers, "0.0.0.0:0".parse().expect("valid address")) {
+        Ok(c) => c,
+        Err(_) => return sync_error("NETWORK_UNAVAILABLE"),
+    };
+    let path = match outbox_path(&app) {
+        Ok(p) => p,
+        Err(code) => return sync_error(&code),
+    };
+    let mut outbox = match PhoneOutbox::open(&path) {
+        Ok(o) => o,
+        Err(_) => return sync_error("OUTBOX_DAMAGED"),
+    };
+    match outbox.run(&client, addr, &pc.device_id).await {
+        Ok(out) => SyncStatus { ok: true, sent: out.sent, pending: out.pending, stopped: out.stopped, error: None },
+        Err(_) => sync_error("OUTBOX_WRITE_FAILED"),
+    }
+}

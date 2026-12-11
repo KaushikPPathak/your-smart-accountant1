@@ -22,6 +22,8 @@ use std::sync::{Arc, RwLock};
 pub const ALPN: &[u8] = b"acct-sync/1";
 pub const SERVER_NAME: &str = "accounting-sync";
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// UDP port the PC listens on for synced messages. Pairing uses `pair_channel::PAIR_PORT`.
+pub const SYNC_PORT: u16 = 47470;
 
 #[derive(Debug)]
 pub enum TransportError {

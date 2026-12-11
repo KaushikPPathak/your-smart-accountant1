@@ -8,6 +8,7 @@ pub mod identity;
 
 pub mod keystore;
 pub mod outbox;
+pub mod phone_outbox;
 pub mod pair_channel;
 pub mod pairing;
 pub mod phone_pairing;

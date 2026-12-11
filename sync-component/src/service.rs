@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// UDP port the PC listens on. The firewall rule in `firewall.rs` must use the same port.
-pub const SYNC_PORT: u16 = 47470;
+pub use sync_core::transport::SYNC_PORT;
 
 #[derive(Clone)]
 pub struct DataDir(pub PathBuf);
