@@ -28,11 +28,11 @@ impl KeyProtector for AppPrivateKey {
 }
 
 fn reply(state: &str) -> PairReply {
-    PairReply { ok: true, state: Some(state.into()), words: None, pair_port: None, device_id: None, reason: None, error: None }
+    PairReply { ok: true, state: Some(state.into()), words: None, pair_port: None, pair_addr: None, device_id: None, reason: None, error: None }
 }
 
 fn error(code: &str) -> PairReply {
-    PairReply { ok: false, state: None, words: None, pair_port: None, device_id: None, reason: None, error: Some(code.into()) }
+    PairReply { ok: false, state: None, words: None, pair_port: None, pair_addr: None, device_id: None, reason: None, error: Some(code.into()) }
 }
 
 fn to_reply(s: Snapshot) -> PairReply {

@@ -25,13 +25,16 @@ function isTauriDesktop(): boolean {
 export function DirectPairingCard() {
   const [reply, setReply] = useState<PcPairReply | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addr, setAddr] = useState<string | null>(null);
 
   // Keep checking while pairing is open.
   useEffect(() => {
     if (!isInProgress(reply)) return;
     const id = window.setInterval(async () => {
       try {
-        setReply(await pcPair("pc_pair_status"));
+        const s = await pcPair("pc_pair_status");
+        setReply(s);
+        if (s.pair_addr) setAddr(s.pair_addr);
       } catch {
         /* the next tick tries again */
       }
@@ -46,6 +49,7 @@ export function DirectPairingCard() {
     try {
       const r = await pcPair("pc_pair_start");
       setReply(r);
+      if (r.pair_addr) setAddr(r.pair_addr);
       if (!r.ok) toast.error(describePairProblem(r.error));
     } finally {
       setBusy(false);
@@ -103,9 +107,16 @@ export function DirectPairingCard() {
         )}
 
         {state === "waiting" && (
-          <div className="flex items-center gap-2 text-sm">
-            <Loader2 className="h-4 w-4 animate-spin" /> Waiting for the phone to connect…
-            <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>Cancel</Button>
+          <div className="space-y-2">
+            {addr && (
+              <p className="text-sm">
+                On the phone, enter this address: <span className="font-mono font-semibold">{addr}</span>
+              </p>
+            )}
+            <div className="flex items-center gap-2 text-sm">
+              <Loader2 className="h-4 w-4 animate-spin" /> Waiting for the phone to connect…
+              <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>Cancel</Button>
+          </div>
           </div>
         )}
 

@@ -20,6 +20,7 @@ pub struct PairReply {
     pub state: Option<String>,
     pub words: Option<Vec<String>>,
     pub pair_port: Option<u16>,
+    pub pair_addr: Option<String>,
     pub device_id: Option<String>,
     pub reason: Option<String>,
     pub error: Option<String>,
@@ -34,7 +35,7 @@ fn text(m: &[(String, Value)], k: &str) -> Option<String> {
 
 /// Parse a reply from the sync component. Anything unreadable becomes an error reply.
 pub fn parse_reply(bytes: &[u8]) -> PairReply {
-    let bad = || PairReply { ok: false, state: None, words: None, pair_port: None, device_id: None, reason: None, error: Some("BAD_REPLY".into()) };
+    let bad = || PairReply { ok: false, state: None, words: None, pair_port: None, pair_addr: None, device_id: None, reason: None, error: Some("BAD_REPLY".into()) };
     let m = match cbor::decode(bytes) {
         Ok(Value::Map(m)) => m,
         _ => return bad(),
@@ -53,6 +54,7 @@ pub fn parse_reply(bytes: &[u8]) -> PairReply {
         state: text(&m, "state"),
         words,
         pair_port,
+        pair_addr: text(&m, "pair_addr"),
         device_id: text(&m, "device_id"),
         reason: text(&m, "reason"),
         error: text(&m, "error"),

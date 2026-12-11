@@ -268,7 +268,13 @@ impl PcService {
                 *p = port;
             }
         }
-        reply(vec![("ok", Value::Bool(true)), ("state", Value::Text("waiting".into())), ("pair_port", Value::Int(port as i64))])
+        let addr = lan_address(port);
+        reply(vec![
+            ("ok", Value::Bool(true)),
+            ("state", Value::Text("waiting".into())),
+            ("pair_port", Value::Int(port as i64)),
+            ("pair_addr", Value::Text(addr)),
+        ])
     }
 
     fn pair_status(&self) -> Vec<u8> {
@@ -282,6 +288,7 @@ impl PcService {
                 ("ok", Value::Bool(true)),
                 ("state", Value::Text("waiting".into())),
                 ("pair_port", Value::Int(*port as i64)),
+                ("pair_addr", Value::Text(lan_address(*port))),
             ]),
             PairState::ShowCode { words, .. } => reply(vec![
                 ("ok", Value::Bool(true)),
@@ -344,4 +351,17 @@ impl PcService {
         }
         self.pair_status()
     }
+}
+
+/// This PC's address on the local network, as the phone should type it. Uses the
+/// route the OS would take to a local address; sends no packets.
+pub fn lan_address(port: u16) -> String {
+    let ip = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect("10.255.255.255:1")?;
+            s.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "unknown".into());
+    format!("{ip}:{port}")
 }
