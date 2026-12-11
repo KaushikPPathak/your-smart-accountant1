@@ -193,6 +193,13 @@ impl Store {
         load_voucher(&self.conn, draft_id)
     }
 
+    /// Vouchers received from phones, newest first: (draft id, device id, state, payload).
+    pub fn received_vouchers(&self, limit: i64) -> Result<Vec<(String, String, String, Vec<u8>)>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT draft_id, device_id, state, payload FROM vouchers ORDER BY rowid DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+    }
+
     pub fn posted_numbers(&self) -> Result<PostedNumbers, StoreError> {
         load_posted(&self.conn)
     }

@@ -14,7 +14,10 @@ import {
   needsDecision,
   pcPair,
   pcPairDecide,
+  pcListVouchers,
+  describeVoucherProblem,
   type PcPairReply,
+  type PcVoucher,
 } from "@/lib/pc-pairing";
 
 function isTauriDesktop(): boolean {
@@ -26,6 +29,26 @@ export function DirectPairingCard() {
   const [reply, setReply] = useState<PcPairReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [addr, setAddr] = useState<string | null>(null);
+  const [vouchers, setVouchers] = useState<PcVoucher[] | null>(null);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+
+  async function loadVouchers() {
+    try {
+      const r = await pcListVouchers();
+      if (r.ok) {
+        setVouchers(r.vouchers);
+        setVoucherError(null);
+      } else {
+        setVoucherError(describeVoucherProblem(r.error));
+      }
+    } catch {
+      setVoucherError(describeVoucherProblem(null));
+    }
+  }
+
+  useEffect(() => {
+    if (isTauriDesktop()) void loadVouchers();
+  }, []);
 
   // Keep checking while pairing is open.
   useEffect(() => {
@@ -145,6 +168,24 @@ export function DirectPairingCard() {
             Phone paired{reply?.device_id ? ` (${reply.device_id.slice(0, 8)})` : ""}. It can now sync with this PC directly.
           </p>
         )}
+        <div className="space-y-2 border-t pt-3">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">Vouchers received from phones</p>
+            <Button variant="ghost" size="sm" onClick={loadVouchers}>Refresh</Button>
+          </div>
+          {voucherError && <p className="text-sm text-destructive">{voucherError}</p>}
+          {vouchers && vouchers.length === 0 && !voucherError && (
+            <p className="text-sm text-muted-foreground">None yet.</p>
+          )}
+          {vouchers?.map((v) => (
+            <div key={v.draft_id} className="rounded-md border p-2 text-sm">
+              <p>{v.summary || v.draft_id}</p>
+              <p className="text-xs text-muted-foreground">
+                from phone {v.device_id.slice(0, 8)} · {v.state}
+              </p>
+            </div>
+          ))}
+        </div>
       </CardContent>
     </Card>
   );

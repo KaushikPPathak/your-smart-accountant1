@@ -27,3 +27,43 @@ export async function phonePairCancel(): Promise<PcPairReply> {
 export function describeAddressProblem(code?: string): string {
   return code === "BAD_ADDRESS" ? "Enter the PC's address, for example 192.168.1.20." : "";
 }
+
+/** Result of queueing a voucher or syncing with the PC. */
+export interface PhoneSyncStatus {
+  ok: boolean;
+  sent: number;
+  pending: number;
+  stopped?: string | null;
+  error?: string | null;
+}
+
+export async function phoneQueueVoucher(
+  msgId: string,
+  payload: Record<string, string | number | boolean>,
+): Promise<PhoneSyncStatus> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PhoneSyncStatus>("phone_queue_voucher", { msgId, payload });
+}
+
+export async function phoneSyncNow(): Promise<PhoneSyncStatus> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PhoneSyncStatus>("phone_sync_now");
+}
+
+/** Shown when a sync or queue step fails. */
+export function describeSyncProblem(code?: string | null): string {
+  switch (code) {
+    case "NOT_PAIRED":
+      return "Pair with your PC first.";
+    case "NETWORK_UNAVAILABLE":
+      return "This phone has no network connection for sync.";
+    case "OUTBOX_DAMAGED":
+    case "OUTBOX_WRITE_FAILED":
+      return "The phone's outgoing queue could not be read or saved.";
+    case "NOT_A_WHOLE_NUMBER":
+    case "UNSUPPORTED_VALUE":
+      return "The voucher has a value the sync cannot send.";
+    default:
+      return "Sync did not complete. The data is kept and will be sent later.";
+  }
+}

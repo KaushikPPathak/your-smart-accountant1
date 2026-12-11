@@ -58,3 +58,29 @@ export function describePairProblem(code?: string): string {
       return `Pairing did not complete (${code}).`;
   }
 }
+
+/** One voucher received from a phone over direct sync. */
+export interface PcVoucher {
+  draft_id: string;
+  device_id: string;
+  state: string;
+  summary: string;
+}
+
+export interface PcVouchersReply {
+  ok: boolean;
+  vouchers: PcVoucher[];
+  error?: string | null;
+}
+
+export async function pcListVouchers(): Promise<PcVouchersReply> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PcVouchersReply>("pc_list_vouchers");
+}
+
+/** Shown when the vouchers from phones cannot be read. */
+export function describeVoucherProblem(code?: string | null): string {
+  if (code === "SYNC_NOT_RUNNING") return "The sync service on this PC is not running, so phone vouchers cannot be read.";
+  if (code === "NOT_AVAILABLE") return "Phone vouchers can only be read in the desktop app.";
+  return "Vouchers from phones could not be read.";
+}

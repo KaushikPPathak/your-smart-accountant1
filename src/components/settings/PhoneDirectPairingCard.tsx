@@ -10,12 +10,50 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
-import { describeAddressProblem, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
+import { describeAddressProblem, describeSyncProblem, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
   const [address, setAddress] = useState("");
   const [reply, setReply] = useState<PcPairReply | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+
+  async function addTestVoucher() {
+    setSyncBusy(true);
+    try {
+      const id = `test-${Date.now()}`;
+      const r = await phoneQueueVoucher(id, {
+        draft_id: id,
+        voucherType: "sales",
+        voucherDate: new Date().toISOString().slice(0, 10),
+        refNo: "TEST-1",
+        total: 1180,
+      });
+      setSyncNote(r.ok ? `Test voucher queued. Waiting to sync: ${r.pending}.` : describeSyncProblem(r.error));
+    } catch {
+      setSyncNote("Could not queue the voucher.");
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function syncNow() {
+    setSyncBusy(true);
+    setSyncNote("Syncing…");
+    try {
+      const r = await phoneSyncNow();
+      setSyncNote(
+        r.ok
+          ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
+          : describeSyncProblem(r.error),
+      );
+    } catch {
+      setSyncNote("Sync could not run.");
+    } finally {
+      setSyncBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!isInProgress(reply)) return;
@@ -113,6 +151,14 @@ export function PhoneDirectPairingCard() {
         {state === "paired" && (
           <p className="text-sm">Paired with your PC. It can now sync with this phone directly.</p>
         )}
+        <div className="space-y-2 border-t pt-3">
+          <p className="text-sm font-medium">Sync with your PC</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={addTestVoucher} disabled={syncBusy}>Add test voucher</Button>
+            <Button onClick={syncNow} disabled={syncBusy}>Sync now</Button>
+          </div>
+          {syncNote && <p className="text-sm text-muted-foreground">{syncNote}</p>}
+        </div>
       </CardContent>
     </Card>
   );

@@ -282,6 +282,7 @@ pub fn run() {
             pc_pairing::pc_pair_status,
             pc_pairing::pc_pair_decide,
             pc_pairing::pc_pair_cancel,
+            pc_pairing::pc_list_vouchers,
             phone_pairing::phone_pair_start,
             phone_pairing::phone_pair_status,
             phone_pairing::phone_pair_decide,

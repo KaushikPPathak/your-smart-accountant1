@@ -46,6 +46,74 @@ pub async fn pc_pair_decide(accept: bool) -> PairReply {
     send("pair_decide", Some(accept)).await
 }
 
+#[derive(serde::Serialize)]
+pub struct VoucherRow {
+    pub draft_id: String,
+    pub device_id: String,
+    pub state: String,
+    pub summary: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct VouchersReply {
+    pub ok: bool,
+    pub vouchers: Vec<VoucherRow>,
+    pub error: Option<String>,
+}
+
+fn vouchers_error(code: &str) -> VouchersReply {
+    VouchersReply { ok: false, vouchers: Vec::new(), error: Some(code.to_string()) }
+}
+
+#[cfg(windows)]
+fn parse_vouchers(bytes: &[u8]) -> VouchersReply {
+    use sync_ipc::cbor::Value;
+    let Ok(Value::Map(m)) = sync_ipc::cbor::decode(bytes) else {
+        return vouchers_error("BAD_REPLY");
+    };
+    if let Some((_, Value::Text(e))) = m.iter().find(|(k, _)| k == "error") {
+        return vouchers_error(e);
+    }
+    let Some((_, Value::Array(items))) = m.iter().find(|(k, _)| k == "vouchers") else {
+        return vouchers_error("BAD_REPLY");
+    };
+    let text = |f: &[(String, Value)], key: &str| -> String {
+        f.iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| if let Value::Text(t) = v { Some(t.clone()) } else { None })
+            .unwrap_or_default()
+    };
+    let vouchers = items
+        .iter()
+            .filter_map(|item| match item {
+            Value::Map(f) => Some(VoucherRow {
+                draft_id: text(f, "draft_id"),
+                device_id: text(f, "device_id"),
+                state: text(f, "state"),
+                summary: text(f, "summary"),
+            }),
+            _ => None,
+        })
+        .collect();
+    VouchersReply { ok: true, vouchers, error: None }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pc_list_vouchers() -> VouchersReply {
+    let request = sync_ipc::pairing_cmd::request("list_vouchers", None);
+    match sync_ipc::client::call(sync_ipc::client::PIPE_NAME, &request).await {
+        Ok(bytes) => parse_vouchers(&bytes),
+        Err(_) => vouchers_error("SYNC_NOT_RUNNING"),
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn pc_list_vouchers() -> VouchersReply {
+    vouchers_error("NOT_AVAILABLE")
+}
+
 #[tauri::command]
 pub async fn pc_pair_cancel() -> PairReply {
     send("pair_cancel", None).await

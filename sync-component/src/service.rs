@@ -105,6 +105,7 @@ pub fn handle_command(store: &mut Store, peers: &Peers, identity: &Identity, req
     };
     match field(&m, "cmd") {
         Some(Value::Text(c)) if c == "status" => status(store, peers, identity),
+        Some(Value::Text(c)) if c == "list_vouchers" => list_vouchers(store),
         _ => error_reply("UNKNOWN_COMMAND"),
     }
 }
@@ -364,4 +365,47 @@ pub fn lan_address(port: u16) -> String {
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "unknown".into());
     format!("{ip}:{port}")
+}
+
+/// The PC app's voucher list: the latest 50 vouchers received from phones.
+fn list_vouchers(store: &mut Store) -> Vec<u8> {
+    let rows = match store.received_vouchers(50) {
+        Ok(r) => r,
+        Err(_) => return error_reply("STORE"),
+    };
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(draft_id, device_id, state, payload)| {
+            Value::Map(vec![
+                ("draft_id".into(), Value::Text(draft_id)),
+                ("device_id".into(), Value::Text(device_id)),
+                ("state".into(), Value::Text(state)),
+                ("summary".into(), Value::Text(voucher_summary(&payload))),
+            ])
+        })
+        .collect();
+    cbor::encode(&Value::Map(vec![("ok".into(), Value::Bool(true)), ("vouchers".into(), Value::Array(items))]))
+        .unwrap_or_else(|_| error_reply("ENCODE"))
+}
+
+/// A short line for the list: type, date, reference and total. Missing fields are left out.
+fn voucher_summary(payload: &[u8]) -> String {
+    let Ok(Value::Map(m)) = cbor::decode(payload) else {
+        return String::new();
+    };
+    let get = |key: &str| -> String {
+        m.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| match v {
+                Value::Text(t) => t.clone(),
+                Value::Int(i) => i.to_string(),
+                _ => String::new(),
+            })
+            .unwrap_or_default()
+    };
+    [get("voucherType"), get("voucherDate"), get("refNo"), get("total")]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
