@@ -3811,6 +3811,7 @@ dependencies = [
  "keyring",
  "serde",
  "serde_json",
+ "sync-ipc",
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
@@ -4194,6 +4195,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tokio",
 ]
 
 [[package]]

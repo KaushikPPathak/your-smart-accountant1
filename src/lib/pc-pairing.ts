@@ -1,0 +1,59 @@
+// The PC app's side of direct phone pairing. Each call goes to the Rust command,
+// which forwards it to the sync program over its local pipe. Pure helpers here
+// are tested without a PC.
+
+export type PcPairState = "idle" | "waiting" | "show_code" | "deciding" | "paired" | "failed";
+
+export interface PcPairReply {
+  ok: boolean;
+  state?: PcPairState;
+  words?: string[];
+  pair_port?: number;
+  device_id?: string;
+  reason?: string;
+  error?: string;
+}
+
+type Command = "pc_pair_start" | "pc_pair_status" | "pc_pair_cancel";
+
+export async function pcPair(cmd: Command): Promise<PcPairReply> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PcPairReply>(cmd);
+}
+
+export async function pcPairDecide(accept: boolean): Promise<PcPairReply> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PcPairReply>("pc_pair_decide", { accept });
+}
+
+/** Whether the owner's decision buttons should be shown. */
+export function needsDecision(reply: PcPairReply): boolean {
+  return reply.state === "show_code" && Array.isArray(reply.words) && reply.words.length === 6;
+}
+
+/** Whether the screen should keep checking the status. */
+export function isInProgress(reply: PcPairReply | null): boolean {
+  return reply?.state === "waiting" || reply?.state === "show_code" || reply?.state === "deciding";
+}
+
+/** Plain-language text for an error code or a failure reason. */
+export function describePairProblem(code?: string): string {
+  switch (code) {
+    case "SYNC_NOT_RUNNING":
+      return "The sync service on this PC is not running. Start it, then try again.";
+    case "ALREADY_PAIRING":
+      return "A pairing is already in progress.";
+    case "LISTEN_FAILED":
+      return "Could not open the pairing port. Check that the firewall allows it.";
+    case "REJECTED":
+      return "The codes did not match, so pairing was stopped.";
+    case "TIMEOUT":
+      return "No confirmation was given in time. Start pairing again.";
+    case "NOT_AVAILABLE":
+      return "Direct pairing is only available on the PC app.";
+    case undefined:
+      return "";
+    default:
+      return `Pairing did not complete (${code}).`;
+  }
+}

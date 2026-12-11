@@ -22,13 +22,11 @@ use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
-pub const PIPE_NAME: &str = r"\\.\pipe\accounting-sync-v1";
-pub const MAX_IPC_BYTES: usize = 1024 * 1024;
 /// Discretionary ACL: protected, one allow ACE for the owner with full access, nothing else.
 pub const OWNER_ONLY_SDDL: &str = "D:P(A;;GA;;;OW)";
 
 const SDDL_REVISION_1: u32 = 1;
-const ERROR_PIPE_BUSY: i32 = 231;
+
 
 /// Create one pipe instance with the owner-only descriptor. The descriptor is
 /// freed before this returns, so nothing holds it across an await point.
@@ -98,19 +96,4 @@ where
     }
 }
 
-/// Send one request and read the reply. Retries briefly if every instance is busy.
-pub async fn call(name: &str, request: &[u8]) -> io::Result<Vec<u8>> {
-    let mut attempts = 0;
-    let mut client = loop {
-        match ClientOptions::new().open(name) {
-            Ok(c) => break c,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempts < 50 => {
-                attempts += 1;
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    write_frame(&mut client, request).await?;
-    read_frame(&mut client).await
-}
+pub use sync_ipc::client::{call, MAX_IPC_BYTES, PIPE_NAME};

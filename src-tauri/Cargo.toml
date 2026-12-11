@@ -26,6 +26,8 @@ serde_json = "1"
 tauri-plugin-http = { version = "2", features = ["unsafe-headers"] }
 tauri-plugin-share-text = { path = "plugins/share-text" }
 tauri-plugin-secure-key = { path = "plugins/secure-key" }
+# Direct phone pairing: shared command format and the local pipe client.
+sync-ipc = { path = "../sync-ipc" }
 # QR scanner for pairing a phone (Android). Version 2 matches the Tauri 2 plugins above.
 tauri-plugin-barcode-scanner = "2"
 

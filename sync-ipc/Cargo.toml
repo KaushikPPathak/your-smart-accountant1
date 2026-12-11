@@ -1,0 +1,14 @@
+[package]
+name = "sync-ipc"
+version = "0.1.0"
+edition = "2021"
+description = "Shared pieces for the PC sync component and the app: CBOR, the local pipe client, and the pairing command format. No database."
+license = "UNLICENSED"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "net", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

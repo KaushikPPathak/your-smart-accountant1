@@ -36,6 +36,7 @@ import { CloudBackupCard } from "@/components/settings/CloudBackupCard";
 import { SyncOneDriveCard } from "@/components/settings/SyncOneDriveCard";
 import { PhoneDraftsPanel } from "@/components/settings/PhoneDraftsPanel";
 import { PhonePairingCard } from "@/components/settings/PhonePairingCard";
+import { DirectPairingCard } from "@/components/settings/DirectPairingCard";
 import { ReleaseChannelPicker } from "@/components/settings/ReleaseChannelPicker";
 import { UpiQrSettingsCard } from "@/components/settings/UpiQrSettingsCard";
 import { ConnectAccountCard } from "@/components/settings/ConnectAccountCard";
@@ -382,6 +383,7 @@ function SettingsPage() {
       <SyncOneDriveCard />
       <PhoneDraftsPanel />
       <PhonePairingCard />
+      <DirectPairingCard />
       <ConnectAccountCard />
 
 

@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+mod pc_pairing;
+
 const WEBVIEW_SUBDIR: &str = "EBWebView";
 const WA_WINDOW_LABEL: &str = "whatsapp_web";
 const OAUTH_WINDOW_LABEL: &str = "oauth_signin";
@@ -274,6 +276,10 @@ pub fn run() {
             sync_key_get,
             sync_key_set,
             sync_key_delete,
+            pc_pairing::pc_pair_start,
+            pc_pairing::pc_pair_status,
+            pc_pairing::pc_pair_decide,
+            pc_pairing::pc_pair_cancel,
         ])
         .setup(|app| {
             let local_data = app.path().local_data_dir()?;
