@@ -111,9 +111,12 @@ impl PhoneClient {
             .ok_or(TransportError::BadReceipt("PEER"))?;
         let key: [u8; 32] = pc_key.as_slice().try_into().map_err(|_| TransportError::BadReceipt("PEER"))?;
         let id = EndpointId::from_bytes(&key).map_err(|_| TransportError::BadReceipt("PEER"))?;
-        let target = EndpointAddr::from_parts(id, [TransportAddr::Ip(addr)]);
-
-        let conn = self.endpoint.connect(target, ALPN).await.map_err(io_err)?;
+        // Try the saved Wi-Fi address first. If that fails (other network), find the PC by its id.
+        let direct = EndpointAddr::from_parts(id, [TransportAddr::Ip(addr)]);
+        let conn = match tokio::time::timeout(std::time::Duration::from_secs(5), self.endpoint.connect(direct, ALPN)).await {
+            Ok(Ok(c)) => c,
+            _ => self.endpoint.connect(EndpointAddr::new(id), ALPN).await.map_err(io_err)?,
+        };
         if device_for_key(&self.peers, conn.remote_id().as_bytes()).as_deref() != Some(pc_device_id) {
             conn.close(0u32.into(), b"not paired");
             return Err(TransportError::BadReceipt("PEER"));
