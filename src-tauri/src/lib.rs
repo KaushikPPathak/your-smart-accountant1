@@ -2,6 +2,11 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 mod pc_pairing;
+#[cfg(target_os = "android")]
+mod phone_pairing;
+/// The desktop build has no phone code: same commands, each answers "not available".
+#[cfg(not(target_os = "android"))]
+#[path = "phone_pairing_stub.rs"]
 mod phone_pairing;
 
 const WEBVIEW_SUBDIR: &str = "EBWebView";

@@ -1,0 +1,56 @@
+//! Desktop build of the phone commands. The phone side only runs on Android, so
+//! these keep the same names and answer "not available". The PC app does not
+//! link the sync library, which keeps the Windows build free of the phone code.
+
+use sync_ipc::pairing_cmd::PairReply;
+use tauri::AppHandle;
+
+#[derive(Default)]
+pub struct PhoneState;
+
+#[derive(serde::Serialize)]
+pub struct SyncStatus {
+    pub ok: bool,
+    pub sent: usize,
+    pub pending: usize,
+    pub stopped: Option<String>,
+    pub error: Option<String>,
+}
+
+fn not_available() -> PairReply {
+    PairReply { ok: false, state: None, words: None, pair_port: None, ticket: None, device_id: None, reason: None, error: Some("NOT_AVAILABLE".into()) }
+}
+
+fn sync_not_available() -> SyncStatus {
+    SyncStatus { ok: false, sent: 0, pending: 0, stopped: None, error: Some("NOT_AVAILABLE".into()) }
+}
+
+#[tauri::command]
+pub async fn phone_pair_start(_app: AppHandle, _pc_address: String) -> PairReply {
+    not_available()
+}
+
+#[tauri::command]
+pub async fn phone_pair_status(_app: AppHandle) -> PairReply {
+    not_available()
+}
+
+#[tauri::command]
+pub async fn phone_pair_decide(_app: AppHandle, _accept: bool) -> PairReply {
+    not_available()
+}
+
+#[tauri::command]
+pub async fn phone_pair_cancel(_app: AppHandle) -> PairReply {
+    not_available()
+}
+
+#[tauri::command]
+pub async fn phone_queue_voucher(_app: AppHandle, _msg_id: String, _payload: serde_json::Map<String, serde_json::Value>) -> SyncStatus {
+    sync_not_available()
+}
+
+#[tauri::command]
+pub async fn phone_sync_now(_app: AppHandle) -> SyncStatus {
+    sync_not_available()
+}
