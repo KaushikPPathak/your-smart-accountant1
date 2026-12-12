@@ -3,6 +3,7 @@
 // screens. Sits beside the Dropbox pairing card, which is unchanged.
 
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { toast } from "sonner";
 import { Smartphone, Loader2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,6 +30,15 @@ export function DirectPairingCard() {
   const [reply, setReply] = useState<PcPairReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [addr, setAddr] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!addr) {
+      setQrUrl(null);
+      return;
+    }
+    QRCode.toDataURL(addr, { width: 220, margin: 1 }).then(setQrUrl).catch(() => setQrUrl(null));
+  }, [addr]);
   const [vouchers, setVouchers] = useState<PcVoucher[] | null>(null);
   const [voucherError, setVoucherError] = useState<string | null>(null);
 
@@ -132,9 +142,10 @@ export function DirectPairingCard() {
         {state === "waiting" && (
           <div className="space-y-2">
             {addr && (
-              <p className="text-sm">
-                On the phone, enter this code: <span className="font-mono font-semibold break-all">{addr}</span>
-              </p>
+              <div className="flex flex-col items-center gap-2">
+                {qrUrl && <img src={qrUrl} alt="Pairing QR code" className="h-56 w-56 rounded bg-white p-2" />}
+                <p className="text-center text-sm">Scan this code with the phone. Only if scanning fails, type it: <span className="break-all font-mono text-xs">{addr}</span></p>
+              </div>
             )}
             <div className="flex items-center gap-2 text-sm">
               <Loader2 className="h-4 w-4 animate-spin" /> Waiting for the phone to connect…

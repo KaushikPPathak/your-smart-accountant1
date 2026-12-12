@@ -18,6 +18,27 @@ export function PhoneDirectPairingCard() {
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [scanNote, setScanNote] = useState<string | null>(null);
+
+  async function scanPcCode() {
+    setScanNote(null);
+    setBusy(true);
+    try {
+      const { checkPermissions, requestPermissions, scan, Format } = await import("@tauri-apps/plugin-barcode-scanner");
+      if ((await checkPermissions()) !== "granted" && (await requestPermissions()) !== "granted") {
+        setScanNote("Camera permission is needed to scan the code.");
+        return;
+      }
+      const result = await scan({ formats: [Format.QRCode], windowed: false });
+      setAddress(result.content);
+      setBusy(false);
+      await run(() => phonePairStart(result.content));
+    } catch (e) {
+      setScanNote(e instanceof Error ? e.message : "Scanning failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function addTestVoucher() {
     setSyncBusy(true);
@@ -106,17 +127,23 @@ export function PhoneDirectPairingCard() {
             {state === "failed" && reply?.reason && (
               <p className="text-sm text-destructive">{describePairProblem(reply.reason)}</p>
             )}
-            <div className="flex gap-2">
-              <Input
-                inputMode="decimal"
-                placeholder="Paste the code from the PC"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-              />
-              <Button onClick={() => run(() => phonePairStart(address))} disabled={busy || !address.trim()}>
+            <div className="space-y-3">
+              <Button className="w-full" onClick={scanPcCode} disabled={busy}>
                 {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Pair
+                Scan the QR code on the PC
               </Button>
+              {scanNote && <p className="text-sm text-destructive">{scanNote}</p>}
+              <p className="text-xs text-muted-foreground">Or type the code shown on the PC:</p>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Code from the PC"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                />
+                <Button onClick={() => run(() => phonePairStart(address))} disabled={busy || !address.trim()}>
+                  Pair
+                </Button>
+              </div>
             </div>
           </>
         )}
