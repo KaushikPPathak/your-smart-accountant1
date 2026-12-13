@@ -9,6 +9,8 @@ import { Smartphone, Loader2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { isAndroidRuntime } from "@/lib/native-bridge";
+import { useCompany } from "@/lib/company-context";
+import { importDirectVouchers } from "@/lib/sync/phone-drafts";
 import {
   describePairProblem,
   isInProgress,
@@ -41,6 +43,8 @@ export function DirectPairingCard() {
   }, [addr]);
   const [vouchers, setVouchers] = useState<PcVoucher[] | null>(null);
   const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [voucherNote, setVoucherNote] = useState<string | null>(null);
+  const { activeCompanyId } = useCompany();
 
   async function loadVouchers() {
     try {
@@ -48,6 +52,13 @@ export function DirectPairingCard() {
       if (r.ok) {
         setVouchers(r.vouchers);
         setVoucherError(null);
+        if (activeCompanyId) {
+          const { added, notPostable } = await importDirectVouchers(activeCompanyId, r.vouchers);
+          const parts = [];
+          if (added > 0) parts.push(`${added} added to Vouchers from phones, ready to post.`);
+          if (notPostable > 0) parts.push(`${notPostable} cannot be posted: they have no voucher form data.`);
+          setVoucherNote(parts.length ? parts.join(" ") : null);
+        }
       } else {
         setVoucherError(describeVoucherProblem(r.error));
       }
@@ -185,6 +196,7 @@ export function DirectPairingCard() {
             <Button variant="ghost" size="sm" onClick={loadVouchers}>Refresh</Button>
           </div>
           {voucherError && <p className="text-sm text-destructive">{voucherError}</p>}
+          {voucherNote && <p className="text-sm text-muted-foreground">{voucherNote}</p>}
           {vouchers && vouchers.length === 0 && !voucherError && (
             <p className="text-sm text-muted-foreground">None yet.</p>
           )}

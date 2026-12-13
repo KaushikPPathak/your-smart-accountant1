@@ -395,11 +395,72 @@ fn list_vouchers(store: &mut Store) -> Vec<u8> {
                 ("device_id".into(), Value::Text(device_id)),
                 ("state".into(), Value::Text(state)),
                 ("summary".into(), Value::Text(voucher_summary(&payload))),
+                ("payload".into(), Value::Text(payload_json(&payload))),
             ])
         })
         .collect();
     cbor::encode(&Value::Map(vec![("ok".into(), Value::Bool(true)), ("vouchers".into(), Value::Array(items))]))
         .unwrap_or_else(|_| error_reply("ENCODE"))
+}
+
+/// The stored voucher as JSON text, so the desktop app can read the full voucher form.
+/// Byte strings and anything else JSON cannot hold become null.
+fn payload_json(payload: &[u8]) -> String {
+    match cbor::decode(payload) {
+        Ok(v) => {
+            let mut out = String::new();
+            json_value(&v, &mut out);
+            out
+        }
+        Err(_) => "null".into(),
+    }
+}
+
+fn json_value(v: &Value, out: &mut String) {
+    match v {
+        Value::Null | Value::Bytes(_) => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Int(i) => out.push_str(&i.to_string()),
+        Value::Text(t) => json_string(t, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_value(item, out);
+            }
+            out.push(']');
+        }
+        Value::Map(entries) => {
+            out.push('{');
+            for (i, (k, val)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_string(k, out);
+                out.push(':');
+                json_value(val, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn json_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 /// A short line for the list: type, date, reference and total. Missing fields are left out.
@@ -422,4 +483,23 @@ fn voucher_summary(payload: &[u8]) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+#[cfg(test)]
+mod payload_json_tests {
+    use super::*;
+
+    #[test]
+    fn payload_becomes_json_text() {
+        let v = Value::Map(vec![
+            ("kind".into(), Value::Text("entry".into())),
+            ("total".into(), Value::Int(1180)),
+            ("refNo".into(), Value::Text("a \"b\"\n".into())),
+            ("lines".into(), Value::Array(vec![Value::Bool(true), Value::Null])),
+        ]);
+        let bytes = cbor::encode(&v).unwrap();
+        let json = payload_json(&bytes);
+        assert_eq!(json, r#"{"kind":"entry","lines":[true,null],"refNo":"a \"b\"\n","total":1180}"#);
+        assert_eq!(payload_json(b"not cbor"), "null");
+    }
 }

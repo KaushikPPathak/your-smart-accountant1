@@ -74,6 +74,8 @@ export interface PhoneDraft extends VoucherDraft {
 
 /** A draft on the PC, waiting to be posted. */
 export interface PcDraft extends VoucherDraft {
+  /** Where the draft came from: the cloud folder (default) or a direct phone sync. */
+  source?: "p2p";
   /** The app stopped during a post; check the books before posting again. */
   interrupted?: boolean;
   /** The reason the last Post failed, shown on the row. */
@@ -603,15 +605,71 @@ async function saveIncomingDrafts(
   if (changed) await writeDraftState(folder, key, companyId, cur);
   const lastErrors = new Map(listPcDrafts(companyId).map((d) => [d.id, d.lastError] as const));
   const open = drafts.filter((d) => !inBooks.has(d.id));
+  // Keep drafts that came over direct sync: a cloud receive must not drop them.
+  const direct = listPcDrafts(companyId).filter(
+    (d) => d.source === "p2p" && !open.some((o) => o.id === d.id) && !inBooks.has(d.id),
+  );
   savePcDrafts(
     companyId,
-    open.map((d): PcDraft => ({
-      ...d,
-      interrupted: cur.handled[d.id]?.state === "posting" && !postingNow.has(d.id),
-      lastError: lastErrors.get(d.id),
-    })),
+    [
+      ...open.map((d): PcDraft => ({
+        ...d,
+        interrupted: cur.handled[d.id]?.state === "posting" && !postingNow.has(d.id),
+        lastError: lastErrors.get(d.id),
+      })),
+      ...direct,
+    ],
   );
   if (next) writeJson(PC_INBOX(companyId), next);
+}
+
+/** Turn vouchers received over direct sync into drafts the Post list can post. */
+export async function importDirectVouchers(
+  companyId: string,
+  vouchers: Array<{ draft_id: string; device_id: string; payload: string }>,
+): Promise<{ added: number; notPostable: number }> {
+  let added = 0;
+  let notPostable = 0;
+  const current = listPcDrafts(companyId);
+  for (const v of vouchers) {
+    if (current.some((d) => d.id === v.draft_id)) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(v.payload);
+    } catch {
+      notPostable++;
+      continue;
+    }
+    const o = parsed as Record<string, unknown> | null;
+    const snap = o?.snap as Record<string, unknown> | undefined;
+    const kind = o?.kind;
+    if (!o || (kind !== "entry" && kind !== "item") || !snap || typeof snap !== "object") {
+      notPostable++;
+      continue;
+    }
+    // A voucher for another company is not for this books file.
+    if (snap.companyId !== companyId) {
+      notPostable++;
+      continue;
+    }
+    // Already in the books: nothing to show.
+    if (await voucherForDraft(companyId, v.draft_id).catch(() => null)) continue;
+    current.push({
+      id: v.draft_id,
+      kind,
+      companyId,
+      createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date().toISOString(),
+      senderDeviceId: v.device_id,
+      snap,
+      source: "p2p",
+    });
+    added++;
+  }
+  if (added > 0) {
+    savePcDrafts(companyId, current);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(DRAFTS_CHANGED));
+  }
+  return { added, notPostable };
 }
 
 // ---------- Batches made under an older key ----------

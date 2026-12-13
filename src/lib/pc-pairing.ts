@@ -65,6 +65,8 @@ export interface PcVoucher {
   device_id: string;
   state: string;
   summary: string;
+  /** The full voucher as JSON text, or "null". */
+  payload: string;
 }
 
 export interface PcVouchersReply {

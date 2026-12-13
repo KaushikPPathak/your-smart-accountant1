@@ -52,6 +52,8 @@ pub struct VoucherRow {
     pub device_id: String,
     pub state: String,
     pub summary: String,
+    /// The full voucher as JSON text, or "null" when it cannot be read.
+    pub payload: String,
 }
 
 #[derive(serde::Serialize)]
@@ -91,6 +93,7 @@ fn parse_vouchers(bytes: &[u8]) -> VouchersReply {
                 device_id: text(f, "device_id"),
                 state: text(f, "state"),
                 summary: text(f, "summary"),
+                payload: text(f, "payload"),
             }),
             _ => None,
         })
