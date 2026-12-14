@@ -125,10 +125,14 @@ impl PhoneClient {
         Ok(conn)
     }
 
-    /// Ask the PC for its FY snapshot. Returns the snapshot bytes the PC holds.
-    pub async fn pull_snapshot(&self, addr: SocketAddr, pc_device_id: &str) -> Result<Vec<u8>, TransportError> {
+    /// Ask the PC for one company's books. Returns the snapshot bytes the PC holds for it.
+    pub async fn pull_snapshot(&self, addr: SocketAddr, pc_device_id: &str, company_id: &str) -> Result<Vec<u8>, TransportError> {
         let conn = self.connect_pc(addr, pc_device_id).await?;
-        let request = cbor::encode(&map(vec![("req", Value::Text("fy_pull".into()))])).map_err(|_| TransportError::BadReceipt("ENCODE"))?;
+        let request = cbor::encode(&map(vec![
+            ("req", Value::Text("fy_pull".into())),
+            ("company", Value::Text(company_id.into())),
+        ]))
+        .map_err(|_| TransportError::BadReceipt("ENCODE"))?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
         send.write_all(&request).await.map_err(io_err)?;
         send.finish().map_err(io_err)?;
@@ -182,6 +186,14 @@ impl PhoneClient {
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         self.identity.sign(message)
     }
+}
+
+/// The snapshot file name for one company, or None when the id is not a safe file name.
+pub fn snapshot_file_name(company_id: &str) -> Option<String> {
+    let ok = !company_id.is_empty()
+        && company_id.len() <= 64
+        && company_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| format!("fy-snapshot-{company_id}.json"))
 }
 
 /// The device id of a connection's peer, if that peer is paired.

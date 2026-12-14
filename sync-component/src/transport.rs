@@ -42,7 +42,7 @@ struct PcContext {
     identity: Identity,
     peers: Arc<RwLock<Peers>>,
     store: Arc<Mutex<Store>>,
-    /// The FY snapshot file the desktop app writes; phones pull it.
+    /// The folder with one snapshot file per company; phones pull them.
     snapshot: Option<PathBuf>,
 }
 
@@ -53,11 +53,11 @@ impl PcNode {
         Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)), snapshot: None }) })
     }
 
-    /// Serve the snapshot file at `path` to paired phones that pull it.
+    /// Serve the per-company snapshot files in `dir` to paired phones that pull them.
     /// Call before `run`.
-    pub fn with_snapshot(mut self, path: PathBuf) -> PcNode {
+    pub fn with_snapshot(mut self, dir: PathBuf) -> PcNode {
         if let Some(ctx) = Arc::get_mut(&mut self.ctx) {
-            ctx.snapshot = Some(path);
+            ctx.snapshot = Some(dir);
         }
         self
     }
@@ -122,7 +122,13 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
     if let Ok(Value::Map(m)) = cbor::decode(bytes) {
         if let Some(Value::Text(req)) = protocol::field(&m, "req") {
             return match req.as_str() {
-                "fy_pull" => pull_reply(ctx).await,
+                "fy_pull" => {
+                    let company = match protocol::field(&m, "company") {
+                        Some(Value::Text(c)) => c.clone(),
+                        _ => return error_reply("WIRE"),
+                    };
+                    pull_reply(ctx, &company).await
+                }
                 _ => error_reply("WIRE"),
             };
         }
@@ -153,11 +159,16 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
     }
 }
 
-/// The snapshot file as the reply to a pull. Refused if missing or too large to send in one message.
-async fn pull_reply(ctx: &Arc<PcContext>) -> Vec<u8> {
-    let Some(path) = ctx.snapshot.clone() else {
+/// The snapshot file for one company as the reply to a pull. Refused if missing,
+/// not a valid company id, or too large to send in one message.
+async fn pull_reply(ctx: &Arc<PcContext>, company: &str) -> Vec<u8> {
+    let Some(dir) = ctx.snapshot.clone() else {
         return error_reply("NO_SNAPSHOT");
     };
+    let Some(name) = sync_core::transport::snapshot_file_name(company) else {
+        return error_reply("BAD_COMPANY");
+    };
+    let path = dir.join(name);
     match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
         Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
             cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes))])).expect("snapshot reply encodable")

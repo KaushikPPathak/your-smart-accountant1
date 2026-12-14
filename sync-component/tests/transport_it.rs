@@ -144,11 +144,11 @@ async fn phone_reports_its_device_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn paired_phone_pulls_the_fy_snapshot() {
+async fn paired_phone_pulls_one_companys_snapshot() {
     let dir = std::env::temp_dir().join(format!("snapshot-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("fy-snapshot.json");
-    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-a.json"));
+    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-b.json"));
 
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
@@ -157,18 +157,26 @@ async fn paired_phone_pulls_the_fy_snapshot() {
     let mut phone_peers = Peers::default();
     phone_peers.pair_identity(&pc);
     let store = Store::open(&temp_db("pull"), &KEY).unwrap();
-    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(file.clone());
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir.clone());
     let addr = node.local_addr().unwrap();
     tokio::spawn(node.run());
     let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
 
-    // No snapshot yet: the PC refuses, and the phone sees the reason.
-    match client.pull_snapshot(addr, &pc.device_id).await {
+    // No snapshot for this company yet: the PC refuses, and the phone sees the reason.
+    match client.pull_snapshot(addr, &pc.device_id, "co-a").await {
         Err(TransportError::Refused(r)) => assert_eq!(r, "NO_SNAPSHOT"),
         other => panic!("expected NO_SNAPSHOT, got {other:?}"),
     }
+    // A company id that is not a safe file name is refused.
+    match client.pull_snapshot(addr, &pc.device_id, "../secret").await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, "BAD_COMPANY"),
+        other => panic!("expected BAD_COMPANY, got {other:?}"),
+    }
 
-    std::fs::write(&file, b"{\"vouchers\":[]}").unwrap();
-    let bytes = client.pull_snapshot(addr, &pc.device_id).await.unwrap();
-    assert_eq!(bytes, b"{\"vouchers\":[]}");
+    std::fs::write(dir.join("fy-snapshot-co-a.json"), b"{\"company\":\"A\"}").unwrap();
+    std::fs::write(dir.join("fy-snapshot-co-b.json"), b"{\"company\":\"B\"}").unwrap();
+    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-a").await.unwrap();
+    assert_eq!(bytes, b"{\"company\":\"A\"}");
+    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-b").await.unwrap();
+    assert_eq!(bytes, b"{\"company\":\"B\"}");
 }

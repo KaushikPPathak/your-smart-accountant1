@@ -20,7 +20,7 @@ vi.mock("@/lib/backup", () => ({
   })),
 }));
 
-import { buildFySnapshot, fyYearsFor, publishFySnapshot, FY_PUBLISH_EVERY_MS } from "@/lib/sync/fy-snapshot";
+import { buildFySnapshot, fyYearsCovering, fyYearsFor, publishFySnapshot, FY_PUBLISH_EVERY_MS } from "@/lib/sync/fy-snapshot";
 
 describe("books snapshot", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -28,6 +28,16 @@ describe("books snapshot", () => {
   it("marks the years: ended years are closed, the current year is open", () => {
     const years = fyYearsFor(new Date(2026, 11, 14));
     expect(years.map((y) => [y.label, y.closed])).toEqual([["25-26", true], ["26-27", false]]);
+  });
+
+  it("covers every year that has a voucher, up to the current one", () => {
+    const years = fyYearsCovering(["2023-11-05", "2025-06-10", "2026-05-01"], new Date(2026, 11, 14));
+    expect(years.map((y) => [y.label, y.closed])).toEqual([
+      ["23-24", true],
+      ["24-25", true],
+      ["25-26", true],
+      ["26-27", false],
+    ]);
   });
 
   it("keeps vouchers from the two years and their rows", async () => {

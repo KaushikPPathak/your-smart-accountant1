@@ -58,9 +58,9 @@ export interface PhonePullStatus {
 }
 
 /** Ask the PC for its FY data and save it on the phone. */
-export async function phonePullFy(): Promise<PhonePullStatus> {
+export async function phonePullFy(companyId: string): Promise<PhonePullStatus> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<PhonePullStatus>("phone_pull_fy");
+  return invoke<PhonePullStatus>("phone_pull_fy", { companyId });
 }
 
 export interface PhoneFySnapshotReply {
@@ -70,9 +70,9 @@ export interface PhoneFySnapshotReply {
 }
 
 /** The PC data saved on this phone, as JSON text, or null when none. */
-export async function phoneFySnapshot(): Promise<PhoneFySnapshotReply> {
+export async function phoneFySnapshot(companyId: string): Promise<PhoneFySnapshotReply> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<PhoneFySnapshotReply>("phone_fy_snapshot");
+  return invoke<PhoneFySnapshotReply>("phone_fy_snapshot", { companyId });
 }
 
 /** Shown when a sync or queue step fails. */
@@ -82,6 +82,10 @@ export function describeSyncProblem(code?: string | null): string {
       return "Pair with your PC first.";
     case "NETWORK_UNAVAILABLE":
       return "This phone has no network connection for sync.";
+    case "NO_COMPANY":
+      return "Choose a company first.";
+    case "BAD_COMPANY":
+      return "This company cannot be synced. Check the company on the PC.";
     case "NO_SNAPSHOT":
       return "The PC has no data ready yet. Open the Smart Accountant app on the PC and try again.";
     case "TOO_LARGE":

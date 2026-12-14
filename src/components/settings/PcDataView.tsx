@@ -25,7 +25,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "trial", label: "Trial balance" },
 ];
 
-export function PcDataView({ version }: { version: number }) {
+export function PcDataView({ companyId, version }: { companyId: string; version: number }) {
   const [books, setBooks] = useState<BooksSnapshot | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [yearIndex, setYearIndex] = useState<number | null>(null);
@@ -34,7 +34,7 @@ export function PcDataView({ version }: { version: number }) {
 
   useEffect(() => {
     let cancelled = false;
-    phoneFySnapshot()
+    phoneFySnapshot(companyId)
       .then((r) => {
         if (cancelled) return;
         if (!r.ok) return setProblem("The PC data saved on this phone could not be read.");
@@ -47,7 +47,7 @@ export function PcDataView({ version }: { version: number }) {
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [companyId, version]);
 
   // Show the open year by default; otherwise the latest year.
   const years = books?.years ?? [];

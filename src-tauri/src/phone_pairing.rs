@@ -125,9 +125,9 @@ fn pull_error(code: &str) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some(code.into()) }
 }
 
-/// Ask the paired PC for its FY data and save it on the phone. The PC must have its app open.
+/// Ask the paired PC for one company's books and save them on the phone. The PC must have its app open.
 #[tauri::command]
-pub async fn phone_pull_fy(app: AppHandle) -> PullStatus {
+pub async fn phone_pull_fy(app: AppHandle, company_id: String) -> PullStatus {
     use sync_core::identity::Peers;
     use sync_core::phone_outbox::sync_address_for;
     use sync_core::transport::PhoneClient;
@@ -148,7 +148,10 @@ pub async fn phone_pull_fy(app: AppHandle) -> PullStatus {
         Ok(c) => c,
         Err(_) => return pull_error("NETWORK_UNAVAILABLE"),
     };
-    let bytes = match client.pull_snapshot(addr, &pc.device_id).await {
+    let Some(name) = sync_core::transport::snapshot_file_name(&company_id) else {
+        return pull_error("BAD_COMPANY");
+    };
+    let bytes = match client.pull_snapshot(addr, &pc.device_id, &company_id).await {
         Ok(b) => b,
         Err(sync_core::transport::TransportError::Refused(code)) => return pull_error(&code),
         Err(_) => return pull_error("NETWORK_UNAVAILABLE"),
@@ -158,10 +161,10 @@ pub async fn phone_pull_fy(app: AppHandle) -> PullStatus {
         Err(_) => return pull_error("NO_DATA_FOLDER"),
     };
     // Write to a temporary file, then rename, so an interrupted save never leaves half a snapshot.
-    let tmp = dir.join("fy-snapshot.json.tmp");
+    let tmp = dir.join(format!("{name}.tmp"));
     let saved = std::fs::create_dir_all(&dir)
         .and_then(|_| std::fs::write(&tmp, &bytes))
-        .and_then(|_| std::fs::rename(&tmp, dir.join("fy-snapshot.json")));
+        .and_then(|_| std::fs::rename(&tmp, dir.join(&name)));
     match saved {
         Ok(()) => PullStatus { ok: true, bytes: bytes.len(), error: None },
         Err(_) => pull_error("SAVE_FAILED"),
@@ -177,9 +180,12 @@ pub struct FySnapshotReply {
 }
 
 #[tauri::command]
-pub async fn phone_fy_snapshot(app: AppHandle) -> FySnapshotReply {
+pub async fn phone_fy_snapshot(app: AppHandle, company_id: String) -> FySnapshotReply {
+    let Some(name) = sync_core::transport::snapshot_file_name(&company_id) else {
+        return FySnapshotReply { ok: false, json: None, error: Some("BAD_COMPANY".into()) };
+    };
     let path = match app.path().app_data_dir() {
-        Ok(d) => d.join("phone-sync").join("fy-snapshot.json"),
+        Ok(d) => d.join("phone-sync").join(name),
         Err(_) => return FySnapshotReply { ok: false, json: None, error: Some("NO_DATA_FOLDER".into()) },
     };
     match std::fs::read_to_string(&path) {

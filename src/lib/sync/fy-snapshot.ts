@@ -30,12 +30,39 @@ export function fyYearsFor(today: Date): FyYear[] {
   return [year(startYear - 1), year(startYear)];
 }
 
-/** The company's books for the given years, as a JSON document. */
+/**
+ * Every financial year that has a voucher, from the earliest to the current one.
+ * The current year is always included, even with no vouchers yet.
+ */
+export function fyYearsCovering(voucherDates: string[], today: Date): FyYear[] {
+  const current = fyYearsFor(today);
+  const openStart = Number(current[1].from.slice(0, 4));
+  let first = openStart - 1;
+  for (const d of voucherDates) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    const y = Number(d.slice(0, 4));
+    const start = Number(d.slice(5, 7)) >= 4 ? y : y - 1;
+    if (start < first) first = start;
+  }
+  const out: FyYear[] = [];
+  for (let y = first; y <= openStart; y++) {
+    out.push({
+      label: `${String(y).slice(2)}-${String(y + 1).slice(2)}`,
+      from: `${y}-04-01`,
+      to: `${y + 1}-03-31`,
+      closed: y < openStart,
+    });
+  }
+  return out;
+}
+
+/** The company's books, every financial year in them, as a JSON document. */
 export async function buildFySnapshot(
   companyId: string,
-  years: FyYear[] = fyYearsFor(new Date()),
+  years?: FyYear[],
 ): Promise<Record<string, unknown>> {
   const b = await buildCompanyBackup(companyId);
+  years ??= fyYearsCovering((b.vouchers as Row[]).map((v) => String(v.voucher_date ?? "")), new Date());
   const from = years.map((y) => y.from).sort()[0];
   const to = years.map((y) => y.to).sort().at(-1) ?? "";
   const inRange = (d: unknown) => typeof d === "string" && d >= from && d <= to;
@@ -71,6 +98,7 @@ export async function publishFySnapshot(companyId: string, now = Date.now()): Pr
   const snap = await buildFySnapshot(companyId);
   const { invoke } = await import("@tauri-apps/api/core");
   const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_fy_snapshot", {
+    companyId,
     json: JSON.stringify(snap),
   });
   if (!r.ok) throw new Error(r.error ?? "SAVE_FAILED");

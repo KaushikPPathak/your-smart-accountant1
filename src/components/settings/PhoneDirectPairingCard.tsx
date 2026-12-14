@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
 import { PcDataView } from "@/components/settings/PcDataView";
+import { useCompany } from "@/lib/company-context";
 import { describeAddressProblem, describeSyncProblem, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
@@ -61,6 +62,7 @@ export function PhoneDirectPairingCard() {
   }
 
   const [pcDataVersion, setPcDataVersion] = useState(0);
+  const { activeCompanyId } = useCompany();
 
   async function syncNow() {
     setSyncBusy(true);
@@ -70,7 +72,7 @@ export function PhoneDirectPairingCard() {
       const sent = r.ok
         ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
         : describeSyncProblem(r.error);
-      const pull = await phonePullFy();
+      const pull = activeCompanyId ? await phonePullFy(activeCompanyId) : { ok: false, bytes: 0, error: "NO_COMPANY" };
       const got = pull.ok
         ? `PC data received (${Math.round(pull.bytes / 1024)} KB).`
         : describeSyncProblem(pull.error);
@@ -192,7 +194,7 @@ export function PhoneDirectPairingCard() {
             <Button onClick={syncNow} disabled={syncBusy}>Sync now</Button>
           </div>
           {syncNote && <p className="text-sm text-muted-foreground">{syncNote}</p>}
-          <PcDataView version={pcDataVersion} />
+          {activeCompanyId && <PcDataView companyId={activeCompanyId} version={pcDataVersion} />}
         </div>
       </CardContent>
     </Card>

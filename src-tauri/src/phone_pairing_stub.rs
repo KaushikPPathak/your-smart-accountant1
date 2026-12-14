@@ -70,11 +70,11 @@ pub struct FySnapshotReply {
 }
 
 #[tauri::command]
-pub async fn phone_fy_snapshot(_app: AppHandle) -> FySnapshotReply {
+pub async fn phone_fy_snapshot(_app: AppHandle, _company_id: String) -> FySnapshotReply {
     FySnapshotReply { ok: false, json: None, error: Some("NOT_AVAILABLE".into()) }
 }
 
 #[tauri::command]
-pub async fn phone_pull_fy(_app: AppHandle) -> PullStatus {
+pub async fn phone_pull_fy(_app: AppHandle, _company_id: String) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }
 }
