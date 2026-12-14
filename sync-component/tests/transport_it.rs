@@ -163,20 +163,23 @@ async fn paired_phone_pulls_one_companys_snapshot() {
     let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
 
     // No snapshot for this company yet: the PC refuses, and the phone sees the reason.
-    match client.pull_snapshot(addr, &pc.device_id, "co-a").await {
+    match client.pull_snapshot(addr, &pc.device_id, "co-a", "Test phone").await {
         Err(TransportError::Refused(r)) => assert_eq!(r, "NO_SNAPSHOT"),
         other => panic!("expected NO_SNAPSHOT, got {other:?}"),
     }
     // A company id that is not a safe file name is refused.
-    match client.pull_snapshot(addr, &pc.device_id, "../secret").await {
+    match client.pull_snapshot(addr, &pc.device_id, "../secret", "Test phone").await {
         Err(TransportError::Refused(r)) => assert_eq!(r, "BAD_COMPANY"),
         other => panic!("expected BAD_COMPANY, got {other:?}"),
     }
 
     std::fs::write(dir.join("fy-snapshot-co-a.json"), b"{\"company\":\"A\"}").unwrap();
     std::fs::write(dir.join("fy-snapshot-co-b.json"), b"{\"company\":\"B\"}").unwrap();
-    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-a").await.unwrap();
+    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-a", "LG-K41S").await.unwrap();
     assert_eq!(bytes, b"{\"company\":\"A\"}");
-    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-b").await.unwrap();
+    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-b", "LG-K41S").await.unwrap();
     assert_eq!(bytes, b"{\"company\":\"B\"}");
+    // Both fetches are in the log with the phone's name.
+    let log = std::fs::read_to_string(dir.join(sync_component::transport::FETCH_LOG)).unwrap();
+    assert!(log.contains("co-a") && log.contains("co-b") && log.contains("LG-K41S"));
 }

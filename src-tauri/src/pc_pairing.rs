@@ -118,6 +118,65 @@ pub async fn pc_list_vouchers() -> VouchersReply {
 }
 
 #[derive(serde::Serialize)]
+pub struct FetchRow {
+    /// Milliseconds since 1970 (UTC).
+    pub at: u64,
+    pub device_id: String,
+    pub company_id: String,
+    pub device_name: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct FetchLogReply {
+    pub ok: bool,
+    pub rows: Vec<FetchRow>,
+    pub error: Option<String>,
+}
+
+/// The phone fetches recorded by the sync service, newest first.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pc_fetch_log() -> FetchLogReply {
+    let read = || -> Result<Vec<FetchRow>, String> {
+        let base = std::env::var("LOCALAPPDATA").map_err(|_| "NO_DATA_FOLDER".to_string())?;
+        let path = std::path::PathBuf::from(base).join("AccountingSync").join("fetch-log.txt");
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err("READ_FAILED".into()),
+        };
+        let mut rows: Vec<FetchRow> = text
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() < 4 {
+                    return None;
+                }
+                Some(FetchRow {
+                    at: f[0].parse().ok()?,
+                    device_id: f[1].to_string(),
+                    company_id: f[2].to_string(),
+                    device_name: f[3].to_string(),
+                })
+            })
+            .collect();
+        rows.reverse();
+        rows.truncate(50);
+        Ok(rows)
+    };
+    match read() {
+        Ok(rows) => FetchLogReply { ok: true, rows, error: None },
+        Err(code) => FetchLogReply { ok: false, rows: Vec::new(), error: Some(code) },
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn pc_fetch_log() -> FetchLogReply {
+    FetchLogReply { ok: false, rows: Vec::new(), error: Some("NOT_AVAILABLE".into()) }
+}
+
+#[derive(serde::Serialize)]
 pub struct PublishReply {
     pub ok: bool,
     pub error: Option<String>,

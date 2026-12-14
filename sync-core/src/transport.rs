@@ -126,11 +126,18 @@ impl PhoneClient {
     }
 
     /// Ask the PC for one company's books. Returns the snapshot bytes the PC holds for it.
-    pub async fn pull_snapshot(&self, addr: SocketAddr, pc_device_id: &str, company_id: &str) -> Result<Vec<u8>, TransportError> {
+    pub async fn pull_snapshot(
+        &self,
+        addr: SocketAddr,
+        pc_device_id: &str,
+        company_id: &str,
+        device_label: &str,
+    ) -> Result<Vec<u8>, TransportError> {
         let conn = self.connect_pc(addr, pc_device_id).await?;
         let request = cbor::encode(&map(vec![
             ("req", Value::Text("fy_pull".into())),
             ("company", Value::Text(company_id.into())),
+            ("device", Value::Text(device_label.into())),
         ]))
         .map_err(|_| TransportError::BadReceipt("ENCODE"))?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;

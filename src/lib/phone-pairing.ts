@@ -58,9 +58,17 @@ export interface PhonePullStatus {
 }
 
 /** Ask the PC for its FY data and save it on the phone. */
+/** The phone's model name, as the PC shows it (for example LG-K41S). */
+export function phoneDeviceLabel(): string {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const m = /Android[^;]*;\s*([^;)]+?)(?:\s+Build\/|\))/.exec(ua);
+  const name = m?.[1]?.trim();
+  return name ? name.slice(0, 40) : "Android phone";
+}
+
 export async function phonePullFy(companyId: string): Promise<PhonePullStatus> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<PhonePullStatus>("phone_pull_fy", { companyId });
+  return invoke<PhonePullStatus>("phone_pull_fy", { companyId, deviceLabel: phoneDeviceLabel() });
 }
 
 export interface PhoneFySnapshotReply {

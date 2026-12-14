@@ -75,6 +75,25 @@ export interface PcVouchersReply {
   error?: string | null;
 }
 
+export interface PcFetchRow {
+  at: number;
+  device_id: string;
+  company_id: string;
+  device_name: string;
+}
+
+export interface PcFetchLogReply {
+  ok: boolean;
+  rows: PcFetchRow[];
+  error?: string | null;
+}
+
+/** Phones that fetched books from this PC, newest first. */
+export async function pcFetchLog(): Promise<PcFetchLogReply> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PcFetchLogReply>("pc_fetch_log");
+}
+
 export async function pcListVouchers(): Promise<PcVouchersReply> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<PcVouchersReply>("pc_list_vouchers");

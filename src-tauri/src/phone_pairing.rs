@@ -127,7 +127,7 @@ fn pull_error(code: &str) -> PullStatus {
 
 /// Ask the paired PC for one company's books and save them on the phone. The PC must have its app open.
 #[tauri::command]
-pub async fn phone_pull_fy(app: AppHandle, company_id: String) -> PullStatus {
+pub async fn phone_pull_fy(app: AppHandle, company_id: String, device_label: String) -> PullStatus {
     use sync_core::identity::Peers;
     use sync_core::phone_outbox::sync_address_for;
     use sync_core::transport::PhoneClient;
@@ -151,7 +151,7 @@ pub async fn phone_pull_fy(app: AppHandle, company_id: String) -> PullStatus {
     let Some(name) = sync_core::transport::snapshot_file_name(&company_id) else {
         return pull_error("BAD_COMPANY");
     };
-    let bytes = match client.pull_snapshot(addr, &pc.device_id, &company_id).await {
+    let bytes = match client.pull_snapshot(addr, &pc.device_id, &company_id, &device_label).await {
         Ok(b) => b,
         Err(sync_core::transport::TransportError::Refused(code)) => return pull_error(&code),
         Err(_) => return pull_error("NETWORK_UNAVAILABLE"),

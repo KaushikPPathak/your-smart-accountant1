@@ -75,6 +75,6 @@ pub async fn phone_fy_snapshot(_app: AppHandle, _company_id: String) -> FySnapsh
 }
 
 #[tauri::command]
-pub async fn phone_pull_fy(_app: AppHandle, _company_id: String) -> PullStatus {
+pub async fn phone_pull_fy(_app: AppHandle, _company_id: String, _device_label: String) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }
 }

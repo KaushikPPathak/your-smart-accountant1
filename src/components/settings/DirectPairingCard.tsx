@@ -10,14 +10,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { useCompany } from "@/lib/company-context";
-import { importDirectVouchers } from "@/lib/sync/phone-drafts";
+import { importDirectVouchers, readDirectDraft } from "@/lib/sync/phone-drafts";
 import {
   describePairProblem,
   isInProgress,
   needsDecision,
   pcPair,
   pcPairDecide,
+  pcFetchLog,
   pcListVouchers,
+  type PcFetchRow,
   describeVoucherProblem,
   type PcPairReply,
   type PcVoucher,
@@ -42,6 +44,34 @@ export function DirectPairingCard() {
     QRCode.toDataURL(addr, { width: 220, margin: 1 }).then(setQrUrl).catch(() => setQrUrl(null));
   }, [addr]);
   const [vouchers, setVouchers] = useState<PcVoucher[] | null>(null);
+  const [fetches, setFetches] = useState<PcFetchRow[] | null>(null);
+  const [dismissed, setDismissed] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("ym_dismissed_p2p_vouchers") ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  const { memberships } = useCompany();
+
+  async function loadFetches() {
+    try {
+      const r = await pcFetchLog();
+      setFetches(r.ok ? r.rows : []);
+    } catch {
+      setFetches([]);
+    }
+  }
+
+  function hideVoucher(id: string) {
+    const next = [...dismissed, id];
+    setDismissed(next);
+    try {
+      localStorage.setItem("ym_dismissed_p2p_vouchers", JSON.stringify(next));
+    } catch {
+      /* the list is still hidden until the screen reloads */
+    }
+  }
   const [voucherError, setVoucherError] = useState<string | null>(null);
   const [voucherNote, setVoucherNote] = useState<string | null>(null);
   const { activeCompanyId } = useCompany();
@@ -68,8 +98,16 @@ export function DirectPairingCard() {
   }
 
   useEffect(() => {
-    if (isTauriDesktop()) void loadVouchers();
+    if (isTauriDesktop()) {
+      void loadVouchers();
+      void loadFetches();
+    }
   }, []);
+
+  const companyName = (id: string) => {
+    const m = memberships.find((x) => (x.companies?.id ?? x.company_id) === id);
+    return m?.companies?.name ?? id.slice(0, 8);
+  };
 
   // Keep checking while pairing is open.
   useEffect(() => {
@@ -200,11 +238,35 @@ export function DirectPairingCard() {
           {vouchers && vouchers.length === 0 && !voucherError && (
             <p className="text-sm text-muted-foreground">None yet.</p>
           )}
-          {vouchers?.map((v) => (
-            <div key={v.draft_id} className="rounded-md border p-2 text-sm">
-              <p>{v.summary || v.draft_id}</p>
+          {vouchers?.filter((v) => !dismissed.includes(v.draft_id)).map((v) => {
+            const postable = readDirectDraft(v.payload) !== null;
+            return (
+              <div key={v.draft_id} className="rounded-md border p-2 text-sm">
+                <p>{v.summary || v.draft_id}</p>
+                <p className="text-xs text-muted-foreground">
+                  from phone {v.device_id.slice(0, 8)} · {v.state} ·{" "}
+                  {postable ? "ready to post" : "cannot be posted: no voucher form"}
+                </p>
+                {!postable && (
+                  <Button variant="ghost" size="sm" onClick={() => hideVoucher(v.draft_id)}>
+                    Hide
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="space-y-2 border-t pt-3">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">Phones that fetched books</p>
+            <Button variant="ghost" size="sm" onClick={loadFetches}>Refresh</Button>
+          </div>
+          {fetches && fetches.length === 0 && <p className="text-sm text-muted-foreground">No phone has fetched books yet.</p>}
+          {fetches?.map((f, i) => (
+            <div key={`${f.at}-${i}`} className="rounded-md border p-2 text-sm">
+              <p>{f.device_name || "Phone"} · {companyName(f.company_id)}</p>
               <p className="text-xs text-muted-foreground">
-                from phone {v.device_id.slice(0, 8)} · {v.state}
+                {new Date(f.at).toLocaleString("en-IN")} · phone {f.device_id.slice(0, 8)}
               </p>
             </div>
           ))}

@@ -54,7 +54,11 @@ export function PhoneDirectPairingCard() {
         refNo: "TEST-1",
         total: 1180,
       });
-      setSyncNote(r.ok ? `Test voucher queued. Waiting to sync: ${r.pending}.` : describeSyncProblem(r.error));
+      setSyncNote(
+        r.ok
+          ? `Test voucher queued (waiting to sync: ${r.pending}). It has no voucher form, so the PC can show it but cannot post it.`
+          : describeSyncProblem(r.error),
+      );
     } catch {
       setSyncNote("Could not queue the voucher.");
     } finally {

@@ -127,7 +127,11 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
                         Some(Value::Text(c)) => c.clone(),
                         _ => return error_reply("WIRE"),
                     };
-                    pull_reply(ctx, &company).await
+                    let label = match protocol::field(&m, "device") {
+                        Some(Value::Text(d)) => d.clone(),
+                        _ => String::new(),
+                    };
+                    pull_reply(ctx, &company, peer, &label).await
                 }
                 _ => error_reply("WIRE"),
             };
@@ -161,7 +165,7 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
 
 /// The snapshot file for one company as the reply to a pull. Refused if missing,
 /// not a valid company id, or too large to send in one message.
-async fn pull_reply(ctx: &Arc<PcContext>, company: &str) -> Vec<u8> {
+async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str) -> Vec<u8> {
     let Some(dir) = ctx.snapshot.clone() else {
         return error_reply("NO_SNAPSHOT");
     };
@@ -169,14 +173,40 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str) -> Vec<u8> {
         return error_reply("BAD_COMPANY");
     };
     let path = dir.join(name);
+    let log_dir = dir.clone();
+    let (peer, company_id, label) = (peer.to_string(), company.to_string(), label.to_string());
     match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
         Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
+            // Recorded for the PC screen. A failure to log never blocks the phone.
+            let _ = tokio::task::spawn_blocking(move || record_fetch(&log_dir, &peer, &company_id, &label)).await;
             cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes))])).expect("snapshot reply encodable")
         }
         Ok(Ok(_)) => error_reply("TOO_LARGE"),
         _ => error_reply("NO_SNAPSHOT"),
     }
 }
+
+/// Append one line to the fetch log: time, phone id, company id, phone name.
+/// Keeps the newest 50 lines once the log grows past 200.
+pub fn record_fetch(dir: &std::path::Path, peer: &str, company: &str, label: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = dir.join(FETCH_LOG);
+    let clean = |s: &str| s.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).take(40).collect::<String>();
+    let now = now_ms();
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(f, "{}\t{}\t{}\t{}", now, clean(peer), clean(company), clean(label))?;
+    drop(f);
+    let text = std::fs::read_to_string(&path)?;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > 200 {
+        let keep = lines[lines.len() - 50..].join("\n") + "\n";
+        std::fs::write(&path, keep)?;
+    }
+    Ok(())
+}
+
+/// The file name of the fetch log inside the sync data folder.
+pub const FETCH_LOG: &str = "fetch-log.txt";
 
 fn parse_request(bytes: &[u8]) -> Result<(Envelope, Vec<u8>), &'static str> {
     let v = cbor::decode(bytes).map_err(|_| "NON_CANONICAL")?;
