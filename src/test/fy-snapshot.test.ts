@@ -9,29 +9,35 @@ vi.mock("@/lib/backup", () => ({
     items: [],
     vouchers: [
       { id: "v-in", voucher_date: "2025-06-10" },
+      { id: "v-new", voucher_date: "2026-05-01" },
       { id: "v-old", voucher_date: "2024-03-31" },
-      { id: "v-next", voucher_date: "2026-04-01" },
+      { id: "v-next", voucher_date: "2027-04-01" },
     ],
     voucher_items: [{ voucher_id: "v-in" }, { voucher_id: "v-old" }],
-    voucher_entries: [{ voucher_id: "v-next" }, { voucher_id: "v-in" }],
+    voucher_entries: [{ voucher_id: "v-next" }, { voucher_id: "v-in" }, { voucher_id: "v-new" }],
     bill_allocations: [{ voucher_id: "x", invoice_voucher_id: "v-in" }, { voucher_id: "y", invoice_voucher_id: "v-old" }],
     recurring_invoices: [],
   })),
 }));
 
-import { buildFySnapshot, FY_2025_26, publishFySnapshot, FY_PUBLISH_EVERY_MS } from "@/lib/sync/fy-snapshot";
+import { buildFySnapshot, fyYearsFor, publishFySnapshot, FY_PUBLISH_EVERY_MS } from "@/lib/sync/fy-snapshot";
 
-describe("FY snapshot", () => {
+describe("books snapshot", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("keeps only vouchers dated in the financial year and their rows", async () => {
-    const s = await buildFySnapshot("c1");
-    expect((s.vouchers as { id: string }[]).map((v) => v.id)).toEqual(["v-in"]);
+  it("marks the years: ended years are closed, the current year is open", () => {
+    const years = fyYearsFor(new Date(2026, 11, 14));
+    expect(years.map((y) => [y.label, y.closed])).toEqual([["25-26", true], ["26-27", false]]);
+  });
+
+  it("keeps vouchers from the two years and their rows", async () => {
+    const years = fyYearsFor(new Date(2026, 11, 14));
+    const s = await buildFySnapshot("c1", years);
+    expect((s.vouchers as { id: string }[]).map((v) => v.id)).toEqual(["v-in", "v-new"]);
     expect(s.voucher_items).toEqual([{ voucher_id: "v-in" }]);
-    expect(s.voucher_entries).toEqual([{ voucher_id: "v-in" }]);
+    expect(s.voucher_entries).toEqual([{ voucher_id: "v-in" }, { voucher_id: "v-new" }]);
     expect(s.bill_allocations).toEqual([{ voucher_id: "x", invoice_voucher_id: "v-in" }]);
-    expect(s.ledgers).toEqual([{ id: "l1" }]);
-    expect(s.fy).toEqual(FY_2025_26);
+    expect(s.years).toEqual(years);
   });
 
   it("publishes at most once per interval per company", async () => {

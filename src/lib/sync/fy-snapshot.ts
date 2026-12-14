@@ -1,32 +1,51 @@
 /**
- * The FY data the PC makes available to paired phones. The desktop app writes
+ * The books the PC makes available to paired phones: the company masters plus
+ * the vouchers of the current and previous financial year. The desktop app writes
  * this file; the sync service sends it when a phone asks.
  */
 import { buildCompanyBackup } from "@/lib/backup";
 
-/** Financial year 2025-26 (1 April 2025 to 31 March 2026). */
-export const FY_2025_26 = { from: "2025-04-01", to: "2026-03-31" } as const;
+export interface FyYear {
+  label: string;
+  from: string;
+  to: string;
+  /** True for a year that has ended and is no longer changed. */
+  closed: boolean;
+}
 
 /** How often the PC rebuilds the file while the app is open. */
 export const FY_PUBLISH_EVERY_MS = 10 * 60 * 1000;
 
 type Row = Record<string, unknown>;
 
-/** The company's books for one financial year, as a JSON document. */
+/** The financial year that contains `today` (Indian FY: 1 April to 31 March). */
+export function fyYearsFor(today: Date): FyYear[] {
+  const startYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+  const year = (y: number): FyYear => ({
+    label: `${String(y).slice(2)}-${String(y + 1).slice(2)}`,
+    from: `${y}-04-01`,
+    to: `${y + 1}-03-31`,
+    closed: y < startYear,
+  });
+  return [year(startYear - 1), year(startYear)];
+}
+
+/** The company's books for the given years, as a JSON document. */
 export async function buildFySnapshot(
   companyId: string,
-  fy: { from: string; to: string } = FY_2025_26,
+  years: FyYear[] = fyYearsFor(new Date()),
 ): Promise<Record<string, unknown>> {
   const b = await buildCompanyBackup(companyId);
-  const inFy = (d: unknown) => typeof d === "string" && d >= fy.from && d <= fy.to;
-  const vouchers = (b.vouchers as Row[]).filter((v) => inFy(v.voucher_date));
+  const from = years.map((y) => y.from).sort()[0];
+  const to = years.map((y) => y.to).sort().at(-1) ?? "";
+  const inRange = (d: unknown) => typeof d === "string" && d >= from && d <= to;
+  const vouchers = (b.vouchers as Row[]).filter((v) => inRange(v.voucher_date));
   const ids = new Set(vouchers.map((v) => String(v.id)));
-  const ofVoucher = (rows: Row[] | undefined) =>
-    (rows ?? []).filter((r) => ids.has(String(r.voucher_id)));
+  const ofVoucher = (rows: Row[] | undefined) => (rows ?? []).filter((r) => ids.has(String(r.voucher_id)));
   return {
     schema_version: b.schema_version,
     exported_at: new Date().toISOString(),
-    fy,
+    years,
     company: b.company,
     settings: b.settings,
     ledgers: b.ledgers,
@@ -43,7 +62,7 @@ export async function buildFySnapshot(
 const lastPublished = new Map<string, number>();
 
 /**
- * Write the FY file for the sync service, at most once per FY_PUBLISH_EVERY_MS per company.
+ * Write the file for the sync service, at most once per FY_PUBLISH_EVERY_MS per company.
  * Desktop app only.
  */
 export async function publishFySnapshot(companyId: string, now = Date.now()): Promise<boolean> {

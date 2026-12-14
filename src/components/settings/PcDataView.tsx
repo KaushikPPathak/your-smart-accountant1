@@ -1,52 +1,37 @@
 /**
- * Read-only view of the FY data the PC sent to this phone. Nothing here changes the phone's books.
+ * Books the PC sent to this phone. The closed year is view and share only.
+ * The open year is shown for reference; new vouchers are entered on the phone
+ * and posted on the PC.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { shareTextAndroid } from "@/lib/native-bridge";
 import { phoneFySnapshot } from "@/lib/phone-pairing";
+import {
+  parseBooksSnapshot,
+  receiptPaymentRows,
+  registerRows,
+  rupees,
+  toCsv,
+  trialBalance,
+  type BooksSnapshot,
+} from "@/lib/phone-reports";
 
-interface Row {
-  [key: string]: unknown;
-}
-
-interface Loaded {
-  companyName: string;
-  exportedAt: string;
-  fyFrom: string;
-  fyTo: string;
-  ledgers: number;
-  items: number;
-  vouchers: Row[];
-}
-
-function parseSnapshot(json: string): Loaded | null {
-  try {
-    const d = JSON.parse(json) as Record<string, unknown>;
-    const company = d.company as { name?: string } | null;
-    const fy = (d.fy ?? {}) as { from?: string; to?: string };
-    const arr = (v: unknown) => (Array.isArray(v) ? (v as Row[]) : []);
-    return {
-      companyName: company?.name ?? "Company",
-      exportedAt: typeof d.exported_at === "string" ? d.exported_at : "",
-      fyFrom: fy.from ?? "",
-      fyTo: fy.to ?? "",
-      ledgers: arr(d.ledgers).length,
-      items: arr(d.items).length,
-      vouchers: arr(d.vouchers).sort((a, b) => String(b.voucher_date).localeCompare(String(a.voucher_date))),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function rupees(paise: unknown): string {
-  const n = typeof paise === "number" ? paise / 100 : 0;
-  return n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
+type Tab = "sales" | "purchase" | "receipts" | "trial";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "sales", label: "Sales register" },
+  { id: "purchase", label: "Purchase register" },
+  { id: "receipts", label: "Receipts & payments" },
+  { id: "trial", label: "Trial balance" },
+];
 
 export function PcDataView({ version }: { version: number }) {
-  const [data, setData] = useState<Loaded | null>(null);
+  const [books, setBooks] = useState<BooksSnapshot | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [yearIndex, setYearIndex] = useState<number | null>(null);
+  const [tab, setTab] = useState<Tab>("sales");
+  const [shareNote, setShareNote] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,10 +39,10 @@ export function PcDataView({ version }: { version: number }) {
       .then((r) => {
         if (cancelled) return;
         if (!r.ok) return setProblem("The PC data saved on this phone could not be read.");
-        if (!r.json) return setData(null);
-        const parsed = parseSnapshot(r.json);
+        if (!r.json) return setBooks(null);
+        const parsed = parseBooksSnapshot(r.json);
         setProblem(parsed ? null : "The PC data saved on this phone is damaged. Sync again.");
-        setData(parsed);
+        setBooks(parsed);
       })
       .catch(() => setProblem("The PC data saved on this phone could not be read."));
     return () => {
@@ -65,36 +50,142 @@ export function PcDataView({ version }: { version: number }) {
     };
   }, [version]);
 
+  // Show the open year by default; otherwise the latest year.
+  const years = books?.years ?? [];
+  const current = yearIndex ?? (years.findIndex((y) => !y.closed) >= 0 ? years.findIndex((y) => !y.closed) : years.length - 1);
+  const fy = years[current];
+
+  const data = useMemo(() => {
+    if (!books || !fy) return null;
+    return {
+      sales: registerRows(books, fy, "sales"),
+      purchase: registerRows(books, fy, "purchase"),
+      receipts: receiptPaymentRows(books, fy),
+      trial: trialBalance(books, fy),
+    };
+  }, [books, fy]);
+
+  async function share() {
+    if (!books || !fy || !data) return;
+    const company = books.company?.name ?? "Company";
+    let csv = "";
+    let name = "";
+    if (tab === "sales" || tab === "purchase") {
+      csv = toCsv(
+        ["Date", "Number", "Party", "Taxable", "Tax", "Total", "Supplier invoice"],
+        data[tab].map((r) => [r.date, r.number, r.party, r.taxable, r.tax, r.total, r.vendorInvoice]),
+      );
+      name = tab;
+    } else if (tab === "receipts") {
+      csv = toCsv(["Date", "Number", "Type", "Party", "Total"], data.receipts.map((r) => [r.date, r.number, r.kind, r.party, r.total]));
+      name = "receipts-payments";
+    } else {
+      csv = toCsv(
+        ["Ledger", "Opening", "Debit", "Credit", "Closing"],
+        data.trial.map((r) => [r.ledger, r.opening, r.debit, r.credit, r.closing]),
+      );
+      name = "trial-balance";
+    }
+    const text = `${company} · FY ${fy.label} · ${name}\n${csv}`;
+    const ok = await shareTextAndroid(text).catch(() => false);
+    setShareNote(ok ? null : "Sharing was cancelled or is not available.");
+  }
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Data from your PC</CardTitle>
+        <CardTitle className="text-base">Books from your PC</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {problem && <p className="text-destructive">{problem}</p>}
-        {!problem && !data && <p className="text-muted-foreground">No PC data yet. Press Sync now while the PC app is open.</p>}
-        {data && (
+        {!problem && !books && <p className="text-muted-foreground">No PC data yet. Press Sync now while the PC app is open.</p>}
+        {books && fy && data && (
           <>
-            <p>
-              <span className="font-medium">{data.companyName}</span> · FY {data.fyFrom} to {data.fyTo}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {data.ledgers} ledgers · {data.items} items · {data.vouchers.length} vouchers · from PC at{" "}
-              {data.exportedAt ? new Date(data.exportedAt).toLocaleString("en-IN") : "unknown time"}
-            </p>
-            <div className="max-h-96 space-y-1 overflow-y-auto">
-              {data.vouchers.slice(0, 200).map((v) => (
-                <div key={String(v.id)} className="flex justify-between gap-2 rounded-md border p-2">
-                  <span>
-                    {String(v.voucher_date)} · {String(v.voucher_type ?? "")} · {String(v.voucher_number ?? "")}
-                  </span>
-                  <span className="whitespace-nowrap">₹ {rupees(v.total_paise)}</span>
-                </div>
+            <div className="flex flex-wrap gap-2">
+              {years.map((y, i) => (
+                <Button key={y.label} size="sm" variant={i === current ? "default" : "outline"} onClick={() => setYearIndex(i)}>
+                  FY {y.label}{y.closed ? " (closed)" : ""}
+                </Button>
               ))}
             </div>
-            {data.vouchers.length > 200 && (
-              <p className="text-xs text-muted-foreground">Showing the latest 200 of {data.vouchers.length}.</p>
+            <p className="text-xs text-muted-foreground">
+              {books.company?.name ?? "Company"} · {fy.from} to {fy.to} · from PC at{" "}
+              {books.exported_at ? new Date(books.exported_at).toLocaleString("en-IN") : "unknown time"}
+            </p>
+            <p className="rounded-md bg-muted px-2 py-1 text-xs">
+              {fy.closed
+                ? "Closed year: view and share only. Nothing here can be changed."
+                : "Open year: view here. Enter new vouchers on the phone; the PC posts them after review."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {TABS.map((t) => (
+                <Button key={t.id} size="sm" variant={tab === t.id ? "default" : "ghost"} onClick={() => setTab(t.id)}>
+                  {t.label}
+                </Button>
+              ))}
+            </div>
+
+            {(tab === "sales" || tab === "purchase") && (
+              <div className="max-h-96 space-y-1 overflow-y-auto">
+                {data[tab].length === 0 && <p className="text-muted-foreground">No {tab} vouchers in this year.</p>}
+                {data[tab].map((r, i) => (
+                  <div key={`${r.number}-${i}`} className="rounded-md border p-2">
+                    <div className="flex justify-between gap-2">
+                      <span>{r.date} · {r.number}</span>
+                      <span>₹ {rupees(r.total)}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {r.party} · taxable ₹ {rupees(r.taxable)} · tax ₹ {rupees(r.tax)}
+                      {r.vendorInvoice ? ` · invoice ${r.vendorInvoice}` : ""}
+                    </p>
+                  </div>
+                ))}
+              </div>
             )}
+
+            {tab === "receipts" && (
+              <div className="max-h-96 space-y-1 overflow-y-auto">
+                {data.receipts.length === 0 && <p className="text-muted-foreground">No receipts or payments in this year.</p>}
+                {data.receipts.map((r, i) => (
+                  <div key={`${r.number}-${i}`} className="flex justify-between gap-2 rounded-md border p-2">
+                    <span>{r.date} · {r.kind} · {r.number} · {r.party}</span>
+                    <span>₹ {rupees(r.total)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {tab === "trial" && (
+              <div className="max-h-96 overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-muted-foreground">
+                      <th className="py-1">Ledger</th>
+                      <th className="text-right">Opening</th>
+                      <th className="text-right">Debit</th>
+                      <th className="text-right">Credit</th>
+                      <th className="text-right">Closing</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.trial.map((r, i) => (
+                      <tr key={i} className="border-t">
+                        <td className="py-1">{r.ledger}</td>
+                        <td className="text-right">{rupees(Math.abs(r.opening))} {r.opening < 0 ? "Cr" : "Dr"}</td>
+                        <td className="text-right">{rupees(r.debit)}</td>
+                        <td className="text-right">{rupees(r.credit)}</td>
+                        <td className="text-right">{rupees(Math.abs(r.closing))} {r.closing < 0 ? "Cr" : "Dr"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={share}>Share this report</Button>
+              {shareNote && <span className="text-xs text-muted-foreground">{shareNote}</span>}
+            </div>
           </>
         )}
       </CardContent>
