@@ -62,7 +62,8 @@ export function PhoneDirectPairingCard() {
   }
 
   const [pcDataVersion, setPcDataVersion] = useState(0);
-  const { activeCompanyId } = useCompany();
+  const { activeCompanyId, activeMembership } = useCompany();
+  const activeCompanyName = activeMembership?.companies?.name ?? null;
 
   async function syncNow() {
     setSyncBusy(true);
@@ -194,7 +195,9 @@ export function PhoneDirectPairingCard() {
             <Button onClick={syncNow} disabled={syncBusy}>Sync now</Button>
           </div>
           {syncNote && <p className="text-sm text-muted-foreground">{syncNote}</p>}
-          {activeCompanyId && <PcDataView companyId={activeCompanyId} version={pcDataVersion} />}
+          {activeCompanyId && (
+            <PcDataView companyId={activeCompanyId} companyName={activeCompanyName ?? "this company"} version={pcDataVersion} />
+          )}
         </div>
       </CardContent>
     </Card>

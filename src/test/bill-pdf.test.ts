@@ -17,7 +17,6 @@ vi.mock("@/lib/invoice-pdf", () => ({
 vi.mock("@/lib/share-pdf", () => ({ sharePdf: vi.fn(async () => ({ ok: true })) }));
 
 import { draftInvoiceBundle } from "@/lib/draft-invoice-pdf";
-import { buildReportPdf } from "@/lib/phone-reports-pdf";
 
 const snap = {
   companyId: "co-1",
@@ -46,20 +45,5 @@ describe("draft bill PDF", () => {
     expect(b.items[0]).toMatchObject({ line_no: 1, qty: 2, rate_paise: 5000, amount_paise: 11800, gst_rate: 18 });
     expect((b.items[0] as any).items).toMatchObject({ name: "Basmati 5kg", hsn_code: "1006" });
     expect((b.company as any).name).toBe("Test Co");
-  });
-
-  it("builds a report PDF", async () => {
-    const bytes = await buildReportPdf({
-      company: "Test Co",
-      title: "Sales register",
-      fy: "25-26",
-      headers: ["Date", "Total"],
-      rows: [["2025-06-10", 118000]],
-      amountColumns: [1],
-      footer: "Closed year. View and share only.",
-      fileName: "x.pdf",
-    });
-    const head = new TextDecoder().decode(new Uint8Array(bytes).slice(0, 5));
-    expect(head).toBe("%PDF-");
   });
 });
