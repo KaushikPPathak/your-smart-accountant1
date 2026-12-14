@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { saveDraftOnPhone } from "@/lib/sync/phone-drafts";
+import { shareDraftBill } from "@/lib/draft-invoice-pdf";
 import { Pencil, Plus, Save, Truck, UserPlus, X } from "lucide-react";
 import { QuickLedgerDialog, type QuickLedger } from "./QuickLedgerDialog";
 import { QuickItemDialog, type QuickItem } from "./QuickItemDialog";
@@ -1043,7 +1044,15 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
     // On the phone a voucher is kept as a draft; the PC posts it after review.
     if (isAndroidTauri()) {
       void saveDraftOnPhone(snap.companyId, "item", snap as unknown as Record<string, unknown>).then((sent) =>
-        toast.success(sent ? "Saved and sent to the PC." : "Saved. It will go to the PC when this phone is online."),
+        toast.success(sent ? "Saved and sent to the PC." : "Saved. It will go to the PC when this phone is online.", {
+          action: {
+            label: "Share bill PDF",
+            onClick: () =>
+              void shareDraftBill(snap as unknown as ItemVoucherSnap).then((r) => {
+                if (!r.ok) toast.error(r.error ?? "The bill could not be shared.");
+              }),
+          },
+        }),
       ).catch((e) => toast.error(e instanceof Error ? e.message : "Could not save the draft"));
       return;
     }

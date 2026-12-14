@@ -6,14 +6,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { shareTextAndroid } from "@/lib/native-bridge";
+import { shareReportPdf, type ReportPdfOpts } from "@/lib/phone-reports-pdf";
 import { phoneFySnapshot } from "@/lib/phone-pairing";
 import {
   parseBooksSnapshot,
   receiptPaymentRows,
   registerRows,
   rupees,
-  toCsv,
   trialBalance,
   type BooksSnapshot,
 } from "@/lib/phone-reports";
@@ -68,27 +67,44 @@ export function PcDataView({ version }: { version: number }) {
   async function share() {
     if (!books || !fy || !data) return;
     const company = books.company?.name ?? "Company";
-    let csv = "";
-    let name = "";
+    const sign = (paise: number) => `${rupees(Math.abs(paise))} ${paise < 0 ? "Cr" : "Dr"}`;
+    let spec: ReportPdfOpts;
     if (tab === "sales" || tab === "purchase") {
-      csv = toCsv(
-        ["Date", "Number", "Party", "Taxable", "Tax", "Total", "Supplier invoice"],
-        data[tab].map((r) => [r.date, r.number, r.party, r.taxable, r.tax, r.total, r.vendorInvoice]),
-      );
-      name = tab;
+      spec = {
+        company,
+        title: tab === "sales" ? "Sales register" : "Purchase register",
+        fy: fy.label,
+        headers: ["Date", "Number", "Party", "Taxable", "Tax", "Total", "Supplier invoice"],
+        rows: data[tab].map((r) => [r.date, r.number, r.party, r.taxable, r.tax, r.total, r.vendorInvoice]),
+        amountColumns: [3, 4, 5],
+        footer: fy.closed ? "Closed year. View and share only." : "Open year. Figures as sent from the PC.",
+        fileName: `${tab}-register-${fy.label}.pdf`,
+      };
     } else if (tab === "receipts") {
-      csv = toCsv(["Date", "Number", "Type", "Party", "Total"], data.receipts.map((r) => [r.date, r.number, r.kind, r.party, r.total]));
-      name = "receipts-payments";
+      spec = {
+        company,
+        title: "Receipts and payments",
+        fy: fy.label,
+        headers: ["Date", "Number", "Type", "Party", "Total"],
+        rows: data.receipts.map((r) => [r.date, r.number, r.kind, r.party, r.total]),
+        amountColumns: [4],
+        footer: fy.closed ? "Closed year. View and share only." : "Open year. Figures as sent from the PC.",
+        fileName: `receipts-payments-${fy.label}.pdf`,
+      };
     } else {
-      csv = toCsv(
-        ["Ledger", "Opening", "Debit", "Credit", "Closing"],
-        data.trial.map((r) => [r.ledger, r.opening, r.debit, r.credit, r.closing]),
-      );
-      name = "trial-balance";
+      spec = {
+        company,
+        title: "Trial balance",
+        fy: fy.label,
+        headers: ["Ledger", "Opening", "Debit", "Credit", "Closing"],
+        rows: data.trial.map((r) => [r.ledger, sign(r.opening), rupees(r.debit), rupees(r.credit), sign(r.closing)]),
+        amountColumns: [],
+        footer: fy.closed ? "Closed year. View and share only." : "Open year. Figures as sent from the PC.",
+        fileName: `trial-balance-${fy.label}.pdf`,
+      };
     }
-    const text = `${company} · FY ${fy.label} · ${name}\n${csv}`;
-    const ok = await shareTextAndroid(text).catch(() => false);
-    setShareNote(ok ? null : "Sharing was cancelled or is not available.");
+    const r = await shareReportPdf(spec).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : "" }));
+    setShareNote(r.ok ? null : r.error || "Sharing was cancelled or is not available.");
   }
 
   return (
@@ -183,7 +199,7 @@ export function PcDataView({ version }: { version: number }) {
             )}
 
             <div className="flex items-center gap-2">
-              <Button size="sm" onClick={share}>Share this report</Button>
+              <Button size="sm" onClick={share}>Share as PDF</Button>
               {shareNote && <span className="text-xs text-muted-foreground">{shareNote}</span>}
             </div>
           </>

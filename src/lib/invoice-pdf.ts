@@ -116,98 +116,24 @@ export interface InvoicePdfResult {
   safeFileName: string;
 }
 
-export async function downloadInvoicePdf(
-  voucherId: string,
-  companyId: string,
-  saveToTemp = false
-): Promise<InvoicePdfResult> {
-  type Bundle = {
-    v: VoucherRow & { ledgers: PartyRow | null };
-    items: ItemRow[];
-    company: CompanyRow;
-    settings: SettingsRow;
-  };
-  const defaultSettings: SettingsRow = {
-    invoice_footer_note: null,
-    invoice_terms: null,
-    show_bank_details: true,
-    show_signatory: true,
-  };
+/** Everything the invoice drawing needs. */
+export type InvoiceBundle = {
+  v: VoucherRow & { ledgers: PartyRow | null };
+  items: ItemRow[];
+  company: CompanyRow;
+  settings: SettingsRow;
+};
 
-  const bundle = await withCacheFallback<Bundle>(
-    async () => {
-      const [voucherQ, itemsQ, companyQ, settingsQ] = await Promise.all([
-        supabase
-          .from("vouchers")
-          .select(
-            "voucher_number, voucher_date, voucher_type, reference_no, narration, is_interstate, subtotal_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise, place_of_supply_code, vendor_invoice_no, vendor_invoice_date, party_ledger_id, ledgers:party_ledger_id(name, gstin, pan, address, state, state_code, phone)",
-          )
-          .eq("id", voucherId)
-          .single(),
-        supabase
-          .from("voucher_items")
-          .select(
-            "line_no, description, qty, rate_paise, discount_paise, taxable_paise, gst_rate, cgst_paise, sgst_paise, igst_paise, amount_paise, items:item_id(name, hsn_code, unit)",
-          )
-          .eq("voucher_id", voucherId)
-          .order("line_no"),
-        supabase
-          .from("companies")
-          .select(
-            "name, gstin, pan, address, state, state_code, email, phone, logo_url, bank_name, bank_account_no, bank_ifsc, bank_branch",
-          )
-          .eq("id", companyId)
-          .single(),
-        supabase
-          .from("company_settings")
-          .select("invoice_footer_note, invoice_terms, show_bank_details, show_signatory")
-          .eq("company_id", companyId)
-          .maybeSingle(),
-      ]);
-      if (voucherQ.error || !voucherQ.data) throw voucherQ.error || new Error("Voucher not found");
-      return {
-        v: voucherQ.data as VoucherRow & { ledgers: PartyRow | null },
-        items: (itemsQ.data || []) as unknown as ItemRow[],
-        company: (companyQ.data || {}) as CompanyRow,
-        settings: (settingsQ.data as SettingsRow | null) || defaultSettings,
-      };
-    },
-    async () => {
-      const [voucherRaw, itemRows, ledgers, itemsMaster, companies, settings] = await Promise.all([
-        offlineDb.cache_vouchers.get(voucherId) as Promise<any>,
-        readVoucherItems(voucherId) as Promise<any[]>,
-        readLedgers(companyId) as Promise<any[]>,
-        readItems(companyId) as Promise<any[]>,
-        readCompanies() as Promise<any[]>,
-        readCompanySettings(companyId) as Promise<any>,
-      ]);
-      if (!voucherRaw) throw new Error("Voucher not available offline");
-      const ledgerById = new Map(ledgers.map((l) => [String(l.id), l]));
-      const itemById = new Map(itemsMaster.map((i) => [String(i.id), i]));
-      const party = voucherRaw.party_ledger_id
-        ? ledgerById.get(String(voucherRaw.party_ledger_id)) ?? null
-        : null;
-      const items: ItemRow[] = (itemRows || [])
-        .sort((a, b) => (Number(a.line_no ?? 0) - Number(b.line_no ?? 0)))
-        .map((it) => ({
-          ...it,
-          items: it.item_id
-            ? (() => {
-                const m = itemById.get(String(it.item_id));
-                return m ? { name: m.name, hsn_code: m.hsn_code ?? null, unit: m.unit } : null;
-              })()
-            : null,
-        })) as ItemRow[];
-      const company = (companies.find((c) => String(c.id) === String(companyId)) ?? {}) as CompanyRow;
-      return {
-        v: { ...voucherRaw, ledgers: (party as PartyRow | null) ?? null } as VoucherRow & { ledgers: PartyRow | null },
-        items,
-        company,
-        settings: (settings as SettingsRow | null) || defaultSettings,
-      };
-    },
-  );
-
+/** Draw the A4 invoice for a bundle. Shared by the desktop save and the phone share. */
+export async function renderInvoiceDocument(bundle: InvoiceBundle, companyId: string): Promise<{
+  doc: jsPDFType;
+  fileName: string;
+  voucherNumber: string;
+  totalPaise: number;
+  partyName: string | null;
+  partyPhone: string | null;
+  companyName: string | null;
+}> {
   const v = bundle.v;
   const items = bundle.items;
   const company = bundle.company;
@@ -593,24 +519,128 @@ export async function downloadInvoicePdf(
   const fileName = `${TYPE_TITLE[v.voucher_type] || "invoice"}-${safeVoucherNumber}.pdf`;
   const { stampWatermarkIfUnlicensed } = await import("./license/pdf-watermark");
   await stampWatermarkIfUnlicensed(doc);
-  const buf = doc.output("arraybuffer");
-
-  const savedPath = await saveExport({
-    subFolder: "Invoices",
-    fileName,
-    contents: buf,
-    mime: "application/pdf",
-  });
-
   return {
+    doc,
     fileName,
-    path: savedPath,
     voucherNumber: v.voucher_number,
     totalPaise: v.total_paise,
     partyName: party?.name ?? null,
     partyPhone: party?.phone ?? null,
     companyName: company.name ?? null,
-    safeFileName: fileName,
+  };
+}
+
+export async function downloadInvoicePdf(
+  voucherId: string,
+  companyId: string,
+  saveToTemp = false
+): Promise<InvoicePdfResult> {
+  type Bundle = {
+    v: VoucherRow & { ledgers: PartyRow | null };
+    items: ItemRow[];
+    company: CompanyRow;
+    settings: SettingsRow;
+  };
+  const defaultSettings: SettingsRow = {
+    invoice_footer_note: null,
+    invoice_terms: null,
+    show_bank_details: true,
+    show_signatory: true,
+  };
+
+  const bundle = await withCacheFallback<Bundle>(
+    async () => {
+      const [voucherQ, itemsQ, companyQ, settingsQ] = await Promise.all([
+        supabase
+          .from("vouchers")
+          .select(
+            "voucher_number, voucher_date, voucher_type, reference_no, narration, is_interstate, subtotal_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise, place_of_supply_code, vendor_invoice_no, vendor_invoice_date, party_ledger_id, ledgers:party_ledger_id(name, gstin, pan, address, state, state_code, phone)",
+          )
+          .eq("id", voucherId)
+          .single(),
+        supabase
+          .from("voucher_items")
+          .select(
+            "line_no, description, qty, rate_paise, discount_paise, taxable_paise, gst_rate, cgst_paise, sgst_paise, igst_paise, amount_paise, items:item_id(name, hsn_code, unit)",
+          )
+          .eq("voucher_id", voucherId)
+          .order("line_no"),
+        supabase
+          .from("companies")
+          .select(
+            "name, gstin, pan, address, state, state_code, email, phone, logo_url, bank_name, bank_account_no, bank_ifsc, bank_branch",
+          )
+          .eq("id", companyId)
+          .single(),
+        supabase
+          .from("company_settings")
+          .select("invoice_footer_note, invoice_terms, show_bank_details, show_signatory")
+          .eq("company_id", companyId)
+          .maybeSingle(),
+      ]);
+      if (voucherQ.error || !voucherQ.data) throw voucherQ.error || new Error("Voucher not found");
+      return {
+        v: voucherQ.data as VoucherRow & { ledgers: PartyRow | null },
+        items: (itemsQ.data || []) as unknown as ItemRow[],
+        company: (companyQ.data || {}) as CompanyRow,
+        settings: (settingsQ.data as SettingsRow | null) || defaultSettings,
+      };
+    },
+    async () => {
+      const [voucherRaw, itemRows, ledgers, itemsMaster, companies, settings] = await Promise.all([
+        offlineDb.cache_vouchers.get(voucherId) as Promise<any>,
+        readVoucherItems(voucherId) as Promise<any[]>,
+        readLedgers(companyId) as Promise<any[]>,
+        readItems(companyId) as Promise<any[]>,
+        readCompanies() as Promise<any[]>,
+        readCompanySettings(companyId) as Promise<any>,
+      ]);
+      if (!voucherRaw) throw new Error("Voucher not available offline");
+      const ledgerById = new Map(ledgers.map((l) => [String(l.id), l]));
+      const itemById = new Map(itemsMaster.map((i) => [String(i.id), i]));
+      const party = voucherRaw.party_ledger_id
+        ? ledgerById.get(String(voucherRaw.party_ledger_id)) ?? null
+        : null;
+      const items: ItemRow[] = (itemRows || [])
+        .sort((a, b) => (Number(a.line_no ?? 0) - Number(b.line_no ?? 0)))
+        .map((it) => ({
+          ...it,
+          items: it.item_id
+            ? (() => {
+                const m = itemById.get(String(it.item_id));
+                return m ? { name: m.name, hsn_code: m.hsn_code ?? null, unit: m.unit } : null;
+              })()
+            : null,
+        })) as ItemRow[];
+      const company = (companies.find((c) => String(c.id) === String(companyId)) ?? {}) as CompanyRow;
+      return {
+        v: { ...voucherRaw, ledgers: (party as PartyRow | null) ?? null } as VoucherRow & { ledgers: PartyRow | null },
+        items,
+        company,
+        settings: (settings as SettingsRow | null) || defaultSettings,
+      };
+    },
+  );
+
+  const r = await renderInvoiceDocument(bundle, companyId);
+  const buf = r.doc.output("arraybuffer");
+
+  const savedPath = await saveExport({
+    subFolder: "Invoices",
+    fileName: r.fileName,
+    contents: buf,
+    mime: "application/pdf",
+  });
+
+  return {
+    fileName: r.fileName,
+    path: savedPath,
+    voucherNumber: r.voucherNumber,
+    totalPaise: r.totalPaise,
+    partyName: r.partyName,
+    partyPhone: r.partyPhone,
+    companyName: r.companyName,
+    safeFileName: r.fileName,
   };
 }
 
