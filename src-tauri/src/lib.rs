@@ -296,6 +296,7 @@ pub fn run() {
             phone_pairing::phone_queue_voucher,
             phone_pairing::phone_sync_now,
             phone_pairing::phone_pull_fy,
+            phone_pairing::phone_fy_snapshot,
         ])
         .setup(|app| {
             let local_data = app.path().local_data_dir()?;

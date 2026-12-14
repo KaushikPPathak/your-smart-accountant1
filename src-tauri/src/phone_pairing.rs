@@ -168,6 +168,28 @@ pub async fn phone_pull_fy(app: AppHandle) -> PullStatus {
     }
 }
 
+/// The saved PC data, as JSON text, for the phone's view.
+#[derive(serde::Serialize)]
+pub struct FySnapshotReply {
+    pub ok: bool,
+    pub json: Option<String>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn phone_fy_snapshot(app: AppHandle) -> FySnapshotReply {
+    let path = match app.path().app_data_dir() {
+        Ok(d) => d.join("phone-sync").join("fy-snapshot.json"),
+        Err(_) => return FySnapshotReply { ok: false, json: None, error: Some("NO_DATA_FOLDER".into()) },
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(json) => FySnapshotReply { ok: true, json: Some(json), error: None },
+        // Nothing saved yet is not an error for the view.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FySnapshotReply { ok: true, json: None, error: None },
+        Err(_) => FySnapshotReply { ok: false, json: None, error: Some("SAVE_FAILED".into()) },
+    }
+}
+
 fn outbox_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|_| "NO_DATA_FOLDER".to_string())?.join("phone-sync").join("outbox.cbor"))
 }

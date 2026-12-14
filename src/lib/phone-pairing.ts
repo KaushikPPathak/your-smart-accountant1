@@ -63,6 +63,18 @@ export async function phonePullFy(): Promise<PhonePullStatus> {
   return invoke<PhonePullStatus>("phone_pull_fy");
 }
 
+export interface PhoneFySnapshotReply {
+  ok: boolean;
+  json?: string | null;
+  error?: string | null;
+}
+
+/** The PC data saved on this phone, as JSON text, or null when none. */
+export async function phoneFySnapshot(): Promise<PhoneFySnapshotReply> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PhoneFySnapshotReply>("phone_fy_snapshot");
+}
+
 /** Shown when a sync or queue step fails. */
 export function describeSyncProblem(code?: string | null): string {
   switch (code) {

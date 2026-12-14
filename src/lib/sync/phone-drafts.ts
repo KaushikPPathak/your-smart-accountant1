@@ -38,6 +38,8 @@ import { getOrCreateDeviceId, getSyncProvider, syncFolderFor } from "@/lib/sync/
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
 import { newId } from "@/lib/utils/sys-utils";
+import { isAndroidTauri } from "@/lib/native-bridge";
+import { phoneQueueVoucher, phoneSyncNow } from "@/lib/phone-pairing";
 import { draftIdsInBooks, voucherForDraft } from "@/lib/sync/draft-books";
 import { parseRecoveryText, recoveryFileName } from "@/lib/sync/recovery-key";
 import { SyncCryptoError } from "@/lib/sync/sync-crypto";
@@ -358,6 +360,20 @@ export function addPhoneDraft(companyId: string, kind: DraftKind, snap: Record<s
 }
 
 /**
+ * Queue the whole draft for direct phone-to-PC sync. The cloud path still runs;
+ * the PC keeps one copy per draft id. Phone only; failures leave the cloud path in charge.
+ */
+async function queueDirect(draft: PhoneDraft): Promise<void> {
+  if (!isAndroidTauri()) return;
+  try {
+    await phoneQueueVoucher(draft.id, { draft_json: JSON.stringify(toWire(draft)) });
+    await phoneSyncNow();
+  } catch {
+    // Still queued on the phone if the queue saved; sent on the next sync.
+  }
+}
+
+/**
  * Save a phone voucher as a draft and send it to the PC straight away when
  * possible. If the phone is offline or not paired the draft waits. Returns
  * true when this draft was sent now.
@@ -368,6 +384,7 @@ export async function saveDraftOnPhone(
   snap: Record<string, unknown>,
 ): Promise<boolean> {
   const draft = addPhoneDraft(companyId, kind, snap);
+  await queueDirect(draft);
   try {
     await sendPhoneDrafts(companyId);
   } catch {
@@ -623,7 +640,10 @@ async function saveIncomingDrafts(
   if (next) writeJson(PC_INBOX(companyId), next);
 }
 
-/** Turn vouchers received over direct sync into drafts the Post list can post. */
+/**
+ * Turn vouchers received over direct sync into drafts the Post list can post.
+ * A voucher is postable only when the phone sent its full form (draft_json).
+ */
 export async function importDirectVouchers(
   companyId: string,
   vouchers: Array<{ draft_id: string; device_id: string; payload: string }>,
@@ -633,22 +653,13 @@ export async function importDirectVouchers(
   const current = listPcDrafts(companyId);
   for (const v of vouchers) {
     if (current.some((d) => d.id === v.draft_id)) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(v.payload);
-    } catch {
-      notPostable++;
-      continue;
-    }
-    const o = parsed as Record<string, unknown> | null;
-    const snap = o?.snap as Record<string, unknown> | undefined;
-    const kind = o?.kind;
-    if (!o || (kind !== "entry" && kind !== "item") || !snap || typeof snap !== "object") {
+    const draft = readDirectDraft(v.payload);
+    if (!draft) {
       notPostable++;
       continue;
     }
     // A voucher for another company is not for this books file.
-    if (snap.companyId !== companyId) {
+    if (draft.snap.companyId !== companyId) {
       notPostable++;
       continue;
     }
@@ -656,11 +667,11 @@ export async function importDirectVouchers(
     if (await voucherForDraft(companyId, v.draft_id).catch(() => null)) continue;
     current.push({
       id: v.draft_id,
-      kind,
+      kind: draft.kind,
       companyId,
-      createdAt: typeof o.createdAt === "string" ? o.createdAt : new Date().toISOString(),
+      createdAt: draft.createdAt,
       senderDeviceId: v.device_id,
-      snap,
+      snap: draft.snap,
       source: "p2p",
     });
     added++;
@@ -670,6 +681,24 @@ export async function importDirectVouchers(
     if (typeof window !== "undefined") window.dispatchEvent(new Event(DRAFTS_CHANGED));
   }
   return { added, notPostable };
+}
+
+/** The draft inside a direct-sync payload, or null when it has no full form. */
+export function readDirectDraft(payload: string): { kind: DraftKind; createdAt: string; snap: Record<string, unknown> } | null {
+  try {
+    const outer = JSON.parse(payload) as Record<string, unknown> | null;
+    const inner = typeof outer?.draft_json === "string" ? JSON.parse(outer.draft_json) : null;
+    const d = inner as Record<string, unknown> | null;
+    const snap = d?.snap as Record<string, unknown> | undefined;
+    if (!d || (d.kind !== "entry" && d.kind !== "item") || !snap || typeof snap !== "object") return null;
+    return {
+      kind: d.kind,
+      createdAt: typeof d.createdAt === "string" ? d.createdAt : new Date().toISOString(),
+      snap,
+    };
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Batches made under an older key ----------

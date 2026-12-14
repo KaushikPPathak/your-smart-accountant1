@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
+import { PcDataView } from "@/components/settings/PcDataView";
 import { describeAddressProblem, describeSyncProblem, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
@@ -59,6 +60,8 @@ export function PhoneDirectPairingCard() {
     }
   }
 
+  const [pcDataVersion, setPcDataVersion] = useState(0);
+
   async function syncNow() {
     setSyncBusy(true);
     setSyncNote("Syncing…");
@@ -72,6 +75,7 @@ export function PhoneDirectPairingCard() {
         ? `PC data received (${Math.round(pull.bytes / 1024)} KB).`
         : describeSyncProblem(pull.error);
       setSyncNote(`${sent} ${got}`);
+      if (pull.ok) setPcDataVersion((v) => v + 1);
     } catch {
       setSyncNote("Sync could not run.");
     } finally {
@@ -188,6 +192,7 @@ export function PhoneDirectPairingCard() {
             <Button onClick={syncNow} disabled={syncBusy}>Sync now</Button>
           </div>
           {syncNote && <p className="text-sm text-muted-foreground">{syncNote}</p>}
+          <PcDataView version={pcDataVersion} />
         </div>
       </CardContent>
     </Card>

@@ -8,12 +8,15 @@ import { toast } from "sonner";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { isSyncOn } from "@/lib/sync/sync-setup";
 import { publishFySnapshot } from "@/lib/sync/fy-snapshot";
+import { phoneSyncNow } from "@/lib/phone-pairing";
+import { pcListVouchers } from "@/lib/pc-pairing";
 import {
   DRAFTS_CHANGED,
   listPhoneDrafts,
   receivePhoneDrafts,
   reconcilePhoneDrafts,
   sendPhoneDrafts,
+  importDirectVouchers,
 } from "@/lib/sync/phone-drafts";
 
 export const AUTO_INTERVAL_MS = 60_000;
@@ -57,14 +60,25 @@ async function tick(): Promise<void> {
   running = true;
   try {
     if (isAndroidTauri()) {
+      // Send anything queued for direct sync, including drafts saved while the PC was away.
+      await bounded(phoneSyncNow()).catch((e) => console.warn("[drafts] direct sync failed:", e));
       for (const companyId of idsFromKeys(allKeys(), PHONE_DRAFTS_PREFIX)) {
         if (listPhoneDrafts(companyId).length === 0) continue;
         await bounded(sendPhoneDrafts(companyId)).catch((e) => logStepError("send", companyId, e));
         await bounded(reconcilePhoneDrafts(companyId)).catch((e) => logStepError("reconcile", companyId, e));
       }
     } else {
-      for (const companyId of idsFromKeys(allKeys(), SYNC_ON_PREFIX)) {
-        if (!isSyncOn(companyId)) continue;
+      const companies = idsFromKeys(allKeys(), SYNC_ON_PREFIX).filter((c) => isSyncOn(c));
+      // Vouchers sent straight from phones (no cloud folder) go into the same Post list.
+      if (companies.length > 0) {
+        const direct = await pcListVouchers().catch(() => null);
+        if (direct?.ok) {
+          for (const companyId of companies) {
+            await importDirectVouchers(companyId, direct.vouchers).catch((e) => logStepError("direct", companyId, e));
+          }
+        }
+      }
+      for (const companyId of companies) {
         const r = await bounded(receivePhoneDrafts(companyId)).catch((e) => {
           logStepError("receive", companyId, e);
           return null;

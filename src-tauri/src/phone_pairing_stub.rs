@@ -62,6 +62,18 @@ pub struct PullStatus {
     pub error: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+pub struct FySnapshotReply {
+    pub ok: bool,
+    pub json: Option<String>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn phone_fy_snapshot(_app: AppHandle) -> FySnapshotReply {
+    FySnapshotReply { ok: false, json: None, error: Some("NOT_AVAILABLE".into()) }
+}
+
 #[tauri::command]
 pub async fn phone_pull_fy(_app: AppHandle) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }
