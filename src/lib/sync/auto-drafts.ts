@@ -7,6 +7,7 @@
 import { toast } from "sonner";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { isSyncOn } from "@/lib/sync/sync-setup";
+import { publishFySnapshot } from "@/lib/sync/fy-snapshot";
 import {
   DRAFTS_CHANGED,
   listPhoneDrafts,
@@ -71,6 +72,8 @@ async function tick(): Promise<void> {
         if (r && r.added > 0) {
           toast.success(`${r.added} new voucher${r.added === 1 ? "" : "s"} from the phone to review.`);
         }
+        // Keep the FY file current for phones that pull it.
+        await bounded(publishFySnapshot(companyId)).catch((e) => logStepError("publish", companyId, e));
       }
     }
   } finally {

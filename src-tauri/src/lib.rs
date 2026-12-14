@@ -288,12 +288,14 @@ pub fn run() {
             pc_pairing::pc_pair_decide,
             pc_pairing::pc_pair_cancel,
             pc_pairing::pc_list_vouchers,
+            pc_pairing::pc_publish_fy_snapshot,
             phone_pairing::phone_pair_start,
             phone_pairing::phone_pair_status,
             phone_pairing::phone_pair_decide,
             phone_pairing::phone_pair_cancel,
             phone_pairing::phone_queue_voucher,
             phone_pairing::phone_sync_now,
+            phone_pairing::phone_pull_fy,
         ])
         .setup(|app| {
             let local_data = app.path().local_data_dir()?;

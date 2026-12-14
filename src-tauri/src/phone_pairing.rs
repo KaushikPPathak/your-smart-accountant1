@@ -112,6 +112,62 @@ fn sync_error(code: &str) -> SyncStatus {
     SyncStatus { ok: false, sent: 0, pending: 0, stopped: None, error: Some(code.into()) }
 }
 
+/// Result of pulling the PC's data, as the app shows it.
+#[derive(serde::Serialize)]
+pub struct PullStatus {
+    pub ok: bool,
+    /// Size of the snapshot saved on the phone, in bytes.
+    pub bytes: usize,
+    pub error: Option<String>,
+}
+
+fn pull_error(code: &str) -> PullStatus {
+    PullStatus { ok: false, bytes: 0, error: Some(code.into()) }
+}
+
+/// Ask the paired PC for its FY data and save it on the phone. The PC must have its app open.
+#[tauri::command]
+pub async fn phone_pull_fy(app: AppHandle) -> PullStatus {
+    use sync_core::identity::Peers;
+    use sync_core::phone_outbox::sync_address_for;
+    use sync_core::transport::PhoneClient;
+
+    let state = with_pairing(&app, |p| (p.identity().clone(), p.paired_pc()));
+    let (identity, pc) = match state {
+        Ok((id, Ok(Some(pc)))) => (id, pc),
+        Ok((_, Ok(None))) => return pull_error("NOT_PAIRED"),
+        Ok((_, Err(code))) | Err(code) => return pull_error(&code),
+    };
+    let addr = match sync_address_for(&pc.address) {
+        Ok(a) => a,
+        Err(code) => return pull_error(&code),
+    };
+    let mut peers = Peers::default();
+    peers.pair(&pc.device_id, &pc.sign_public_key);
+    let client = match PhoneClient::bind(identity, peers).await {
+        Ok(c) => c,
+        Err(_) => return pull_error("NETWORK_UNAVAILABLE"),
+    };
+    let bytes = match client.pull_snapshot(addr, &pc.device_id).await {
+        Ok(b) => b,
+        Err(sync_core::transport::TransportError::Refused(code)) => return pull_error(&code),
+        Err(_) => return pull_error("NETWORK_UNAVAILABLE"),
+    };
+    let dir = match app.path().app_data_dir() {
+        Ok(d) => d.join("phone-sync"),
+        Err(_) => return pull_error("NO_DATA_FOLDER"),
+    };
+    // Write to a temporary file, then rename, so an interrupted save never leaves half a snapshot.
+    let tmp = dir.join("fy-snapshot.json.tmp");
+    let saved = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&tmp, &bytes))
+        .and_then(|_| std::fs::rename(&tmp, dir.join("fy-snapshot.json")));
+    match saved {
+        Ok(()) => PullStatus { ok: true, bytes: bytes.len(), error: None },
+        Err(_) => pull_error("SAVE_FAILED"),
+    }
+}
+
 fn outbox_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|_| "NO_DATA_FOLDER".to_string())?.join("phone-sync").join("outbox.cbor"))
 }

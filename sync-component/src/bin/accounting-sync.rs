@@ -37,6 +37,7 @@ async fn run() -> Result<(), String> {
 
     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], SYNC_PORT));
     let node = PcNode::bind(identity.clone(), peers.clone(), store, addr).await.map_err(|e| format!("listen: {e:?}"))?;
+    let node = node.with_snapshot(dir.0.join("fy-snapshot.json"));
     let shared = node.shared_store();
     let live_peers = node.peers_handle();
     tokio::spawn(node.run());

@@ -117,6 +117,37 @@ pub async fn pc_list_vouchers() -> VouchersReply {
     vouchers_error("NOT_AVAILABLE")
 }
 
+#[derive(serde::Serialize)]
+pub struct PublishReply {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+/// Save the FY snapshot (JSON text) where the sync service serves it to phones.
+/// Written to a temporary file and renamed, so a phone never reads half a file.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pc_publish_fy_snapshot(json: String) -> PublishReply {
+    let result = (|| -> Result<(), String> {
+        let base = std::env::var("LOCALAPPDATA").map_err(|_| "NO_DATA_FOLDER".to_string())?;
+        let dir = std::path::PathBuf::from(base).join("AccountingSync");
+        std::fs::create_dir_all(&dir).map_err(|_| "SAVE_FAILED".to_string())?;
+        let tmp = dir.join("fy-snapshot.json.tmp");
+        std::fs::write(&tmp, json.as_bytes()).map_err(|_| "SAVE_FAILED".to_string())?;
+        std::fs::rename(&tmp, dir.join("fy-snapshot.json")).map_err(|_| "SAVE_FAILED".to_string())
+    })();
+    match result {
+        Ok(()) => PublishReply { ok: true, error: None },
+        Err(code) => PublishReply { ok: false, error: Some(code) },
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn pc_publish_fy_snapshot(_json: String) -> PublishReply {
+    PublishReply { ok: false, error: Some("NOT_AVAILABLE".into()) }
+}
+
 #[tauri::command]
 pub async fn pc_pair_cancel() -> PairReply {
     send("pair_cancel", None).await

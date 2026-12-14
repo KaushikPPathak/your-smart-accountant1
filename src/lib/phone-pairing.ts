@@ -50,6 +50,19 @@ export async function phoneSyncNow(): Promise<PhoneSyncStatus> {
   return invoke<PhoneSyncStatus>("phone_sync_now");
 }
 
+export interface PhonePullStatus {
+  ok: boolean;
+  /** Size of the saved PC data, in bytes. */
+  bytes: number;
+  error?: string | null;
+}
+
+/** Ask the PC for its FY data and save it on the phone. */
+export async function phonePullFy(): Promise<PhonePullStatus> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PhonePullStatus>("phone_pull_fy");
+}
+
 /** Shown when a sync or queue step fails. */
 export function describeSyncProblem(code?: string | null): string {
   switch (code) {
@@ -57,6 +70,12 @@ export function describeSyncProblem(code?: string | null): string {
       return "Pair with your PC first.";
     case "NETWORK_UNAVAILABLE":
       return "This phone has no network connection for sync.";
+    case "NO_SNAPSHOT":
+      return "The PC has no data ready yet. Open the Smart Accountant app on the PC and try again.";
+    case "TOO_LARGE":
+      return "The PC data is too large to send in one go.";
+    case "SAVE_FAILED":
+      return "The PC data could not be saved on this phone.";
     case "OUTBOX_DAMAGED":
     case "OUTBOX_WRITE_FAILED":
       return "The phone's outgoing queue could not be read or saved.";

@@ -100,8 +100,9 @@ impl PhoneClient {
         Ok(PhoneClient { endpoint, identity, peers })
     }
 
-    /// Send one signed message to the PC at `addr` and return its verified receipt.
-    pub async fn send(&self, addr: SocketAddr, pc_device_id: &str, env: &Envelope, sig: &[u8]) -> Result<Receipt, TransportError> {
+    /// Connect to the paired PC, trying the saved address first and then finding it by id.
+    /// Refuses (and closes) the connection if the PC's key is not the paired one.
+    async fn connect_pc(&self, addr: SocketAddr, pc_device_id: &str) -> Result<Connection, TransportError> {
         let pc_key = self
             .peers
             .entries()
@@ -121,6 +122,32 @@ impl PhoneClient {
             conn.close(0u32.into(), b"not paired");
             return Err(TransportError::BadReceipt("PEER"));
         }
+        Ok(conn)
+    }
+
+    /// Ask the PC for its FY snapshot. Returns the snapshot bytes the PC holds.
+    pub async fn pull_snapshot(&self, addr: SocketAddr, pc_device_id: &str) -> Result<Vec<u8>, TransportError> {
+        let conn = self.connect_pc(addr, pc_device_id).await?;
+        let request = cbor::encode(&map(vec![("req", Value::Text("fy_pull".into()))])).map_err(|_| TransportError::BadReceipt("ENCODE"))?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
+        send.write_all(&request).await.map_err(io_err)?;
+        send.finish().map_err(io_err)?;
+        let reply = recv.read_to_end(MAX_MESSAGE_BYTES).await.map_err(io_err)?;
+        conn.close(0u32.into(), b"done");
+        let v = cbor::decode(&reply).map_err(|_| TransportError::BadReceipt("NON_CANONICAL"))?;
+        let m = match v {
+            Value::Map(m) => m,
+            _ => return Err(TransportError::BadReceipt("WIRE")),
+        };
+        if let Some(Value::Text(reason)) = protocol::field(&m, "error") {
+            return Err(TransportError::Refused(reason.clone()));
+        }
+        protocol::bytes_field(&m, "snapshot").map_err(|_| TransportError::BadReceipt("WIRE"))
+    }
+
+    /// Send one signed message to the PC at `addr` and return its verified receipt.
+    pub async fn send(&self, addr: SocketAddr, pc_device_id: &str, env: &Envelope, sig: &[u8]) -> Result<Receipt, TransportError> {
+        let conn = self.connect_pc(addr, pc_device_id).await?;
         let request = cbor::encode(&map(vec![("env", protocol::envelope_to_value(env)), ("sig", Value::Bytes(sig.to_vec()))])).map_err(|_| TransportError::BadReceipt("ENCODE"))?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
         send.write_all(&request).await.map_err(io_err)?;

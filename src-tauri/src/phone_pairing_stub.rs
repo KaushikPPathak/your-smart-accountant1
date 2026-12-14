@@ -54,3 +54,15 @@ pub async fn phone_queue_voucher(_app: AppHandle, _msg_id: String, _payload: ser
 pub async fn phone_sync_now(_app: AppHandle) -> SyncStatus {
     sync_not_available()
 }
+
+#[derive(serde::Serialize)]
+pub struct PullStatus {
+    pub ok: bool,
+    pub bytes: usize,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn phone_pull_fy(_app: AppHandle) -> PullStatus {
+    PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }
+}

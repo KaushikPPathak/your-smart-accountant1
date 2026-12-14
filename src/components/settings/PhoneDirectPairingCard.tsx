@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
-import { describeAddressProblem, describeSyncProblem, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
+import { describeAddressProblem, describeSyncProblem, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
   const [address, setAddress] = useState("");
@@ -64,11 +64,14 @@ export function PhoneDirectPairingCard() {
     setSyncNote("Syncing…");
     try {
       const r = await phoneSyncNow();
-      setSyncNote(
-        r.ok
-          ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
-          : describeSyncProblem(r.error),
-      );
+      const sent = r.ok
+        ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
+        : describeSyncProblem(r.error);
+      const pull = await phonePullFy();
+      const got = pull.ok
+        ? `PC data received (${Math.round(pull.bytes / 1024)} KB).`
+        : describeSyncProblem(pull.error);
+      setSyncNote(`${sent} ${got}`);
     } catch {
       setSyncNote("Sync could not run.");
     } finally {

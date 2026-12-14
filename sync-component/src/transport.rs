@@ -8,6 +8,7 @@ use crate::protocol::{self, Envelope};
 use crate::store::Store;
 use iroh::endpoint::{Connection, Endpoint};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use sync_core::transport::{map, open_listener, peer_device_of, MAX_MESSAGE_BYTES};
@@ -41,13 +42,24 @@ struct PcContext {
     identity: Identity,
     peers: Arc<RwLock<Peers>>,
     store: Arc<Mutex<Store>>,
+    /// The FY snapshot file the desktop app writes; phones pull it.
+    snapshot: Option<PathBuf>,
 }
 
 impl PcNode {
     pub async fn bind(identity: Identity, peers: Peers, store: Store, addr: SocketAddr) -> Result<PcNode, TransportError> {
         let peers = Arc::new(RwLock::new(peers));
         let endpoint = open_listener(&identity, addr).await?;
-        Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)) }) })
+        Ok(PcNode { endpoint, ctx: Arc::new(PcContext { identity, peers, store: Arc::new(Mutex::new(store)), snapshot: None }) })
+    }
+
+    /// Serve the snapshot file at `path` to paired phones that pull it.
+    /// Call before `run`.
+    pub fn with_snapshot(mut self, path: PathBuf) -> PcNode {
+        if let Some(ctx) = Arc::get_mut(&mut self.ctx) {
+            ctx.snapshot = Some(path);
+        }
+        self
     }
 
     /// The store, shared with the local command channel.
@@ -107,6 +119,14 @@ async fn serve_connection(conn: Connection, ctx: Arc<PcContext>) {
 }
 
 async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u8> {
+    if let Ok(Value::Map(m)) = cbor::decode(bytes) {
+        if let Some(Value::Text(req)) = protocol::field(&m, "req") {
+            return match req.as_str() {
+                "fy_pull" => pull_reply(ctx).await,
+                _ => error_reply("WIRE"),
+            };
+        }
+    }
     let (env, sig) = match parse_request(bytes) {
         Ok(x) => x,
         Err(reason) => return error_reply(reason),
@@ -130,6 +150,20 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
         }
         Ok(Err(reason)) => error_reply(&reason),
         Err(_) => error_reply("INTERNAL"),
+    }
+}
+
+/// The snapshot file as the reply to a pull. Refused if missing or too large to send in one message.
+async fn pull_reply(ctx: &Arc<PcContext>) -> Vec<u8> {
+    let Some(path) = ctx.snapshot.clone() else {
+        return error_reply("NO_SNAPSHOT");
+    };
+    match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
+        Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
+            cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes))])).expect("snapshot reply encodable")
+        }
+        Ok(Ok(_)) => error_reply("TOO_LARGE"),
+        _ => error_reply("NO_SNAPSHOT"),
     }
 }
 
