@@ -12,7 +12,8 @@ import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
 import { PcDataView } from "@/components/settings/PcDataView";
 import { useCompany } from "@/lib/company-context";
-import { describeAddressProblem, describeSyncProblem, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
+import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
+import { describeAddressProblem, describeSyncProblem, phoneFySnapshot, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
   const [address, setAddress] = useState("");
@@ -74,9 +75,18 @@ export function PhoneDirectPairingCard() {
         ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
         : describeSyncProblem(r.error);
       const pull = activeCompanyId ? await phonePullFy(activeCompanyId) : { ok: false, bytes: 0, error: "NO_COMPANY" };
-      const got = pull.ok
+      let got = pull.ok
         ? `PC data received (${Math.round(pull.bytes / 1024)} KB).`
         : describeSyncProblem(pull.error);
+      if (pull.ok && activeCompanyId) {
+        const saved = await phoneFySnapshot(activeCompanyId);
+        if (saved.ok && saved.json) {
+          const applied = await applyPcBooksToCache(activeCompanyId, saved.json);
+          got += applied.applied
+            ? " Books updated on this phone."
+            : " This phone already has cloud data for this company, so the PC copy was kept separately.";
+        }
+      }
       setSyncNote(`${sent} ${got}`);
       if (pull.ok) setPcDataVersion((v) => v + 1);
     } catch {
