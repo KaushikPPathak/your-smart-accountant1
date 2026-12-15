@@ -122,6 +122,20 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
     if let Ok(Value::Map(m)) = cbor::decode(bytes) {
         if let Some(Value::Text(req)) = protocol::field(&m, "req") {
             return match req.as_str() {
+                "voucher_status" => {
+                    let ids: Vec<String> = match protocol::field(&m, "ids") {
+                        Some(Value::Array(items)) => items
+                            .iter()
+                            .filter_map(|v| match v {
+                                Value::Text(t) => Some(t.clone()),
+                                _ => None,
+                            })
+                            .take(500)
+                            .collect(),
+                        _ => return error_reply("WIRE"),
+                    };
+                    status_reply(ctx, &ids).await
+                }
                 "fy_pull" => {
                     let company = match protocol::field(&m, "company") {
                         Some(Value::Text(c)) => c.clone(),
@@ -162,6 +176,37 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
         Err(_) => error_reply("INTERNAL"),
     }
 }
+
+/// The PC's status for each asked-for voucher, from the status file the desktop app writes.
+/// A voucher not in the file is `unknown`: the PC has not seen it yet.
+async fn status_reply(ctx: &Arc<PcContext>, ids: &[String]) -> Vec<u8> {
+    let Some(dir) = ctx.snapshot.clone() else {
+        return error_reply("NO_SNAPSHOT");
+    };
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(dir.join(VOUCHER_STATUS)))
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default();
+    let mut known = std::collections::HashMap::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() >= 2 {
+            known.insert(f[0].to_string(), line.to_string());
+        }
+    }
+    let lines: Vec<String> = ids
+        .iter()
+        .map(|id| match known.get(id) {
+            Some(line) => line.clone(),
+            None => format!("{id}\tunknown\t"),
+        })
+        .collect();
+    cbor::encode(&map(vec![("statuses", Value::Text(lines.join("\n")))])).expect("status reply encodable")
+}
+
+/// The file the desktop app writes with the status of each direct voucher.
+pub const VOUCHER_STATUS: &str = "voucher-status.txt";
 
 /// The snapshot file for one company as the reply to a pull. Refused if missing,
 /// not a valid company id, or too large to send in one message.

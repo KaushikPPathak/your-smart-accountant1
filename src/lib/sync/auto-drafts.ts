@@ -9,7 +9,7 @@ import { isAndroidTauri } from "@/lib/native-bridge";
 import { isSyncOn } from "@/lib/sync/sync-setup";
 import { publishFySnapshot } from "@/lib/sync/fy-snapshot";
 import { phoneSyncNow } from "@/lib/phone-pairing";
-import { pcListVouchers } from "@/lib/pc-pairing";
+import { pcListVouchers, pcPublishVoucherStatus } from "@/lib/pc-pairing";
 import {
   DRAFTS_CHANGED,
   listPhoneDrafts,
@@ -17,7 +17,9 @@ import {
   reconcilePhoneDrafts,
   sendPhoneDrafts,
   importDirectVouchers,
+  readDirectDraft,
 } from "@/lib/sync/phone-drafts";
+import { voucherForDraft } from "@/lib/sync/draft-books";
 
 export const AUTO_INTERVAL_MS = 60_000;
 const PHONE_DRAFTS_PREFIX = "ym_sync_phone_drafts:";
@@ -76,6 +78,22 @@ async function tick(): Promise<void> {
           for (const companyId of companies) {
             await importDirectVouchers(companyId, direct.vouchers).catch((e) => logStepError("direct", companyId, e));
           }
+          // Tell the phones what became of each voucher they sent.
+          const lines: string[] = [];
+          for (const v of direct.vouchers) {
+            const d = readDirectDraft(v.payload);
+            if (!d) {
+              lines.push(`${v.draft_id}\tno_form\t`);
+              continue;
+            }
+            const inBooks = await voucherForDraft(String(d.snap.companyId), v.draft_id).catch(() => null);
+            lines.push(
+              inBooks
+                ? `${v.draft_id}\tposted\t${String(inBooks.voucher_number ?? "").replace(/[\t\n\r]/g, " ")}`
+                : `${v.draft_id}\tready\t`,
+            );
+          }
+          await pcPublishVoucherStatus(lines.join("\n")).catch((e) => console.warn("[drafts] status not saved:", e));
         }
       }
       for (const companyId of companies) {

@@ -13,6 +13,7 @@ import { describePairProblem, isInProgress, needsDecision, type PcPairReply } fr
 import { PcDataView } from "@/components/settings/PcDataView";
 import { useCompany } from "@/lib/company-context";
 import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
+import { VoucherStatusList, rememberTestVoucher } from "@/components/settings/VoucherStatusList";
 import { describeAddressProblem, describeSyncProblem, phoneFySnapshot, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
@@ -54,6 +55,7 @@ export function PhoneDirectPairingCard() {
         refNo: "TEST-1",
         total: 1180,
       });
+      rememberTestVoucher(id);
       setSyncNote(
         r.ok
           ? `Test voucher queued (waiting to sync: ${r.pending}). It has no voucher form, so the PC can show it but cannot post it.`
@@ -209,6 +211,7 @@ export function PhoneDirectPairingCard() {
             <Button onClick={syncNow} disabled={syncBusy}>Sync now</Button>
           </div>
           {syncNote && <p className="text-sm text-muted-foreground">{syncNote}</p>}
+          <VoucherStatusList companyId={activeCompanyId} version={pcDataVersion} />
           {activeCompanyId && (
             <PcDataView companyId={activeCompanyId} companyName={activeCompanyName ?? "this company"} version={pcDataVersion} />
           )}

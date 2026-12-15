@@ -74,6 +74,25 @@ pub async fn phone_fy_snapshot(_app: AppHandle, _company_id: String) -> FySnapsh
     FySnapshotReply { ok: false, json: None, error: Some("NOT_AVAILABLE".into()) }
 }
 
+#[derive(serde::Serialize)]
+pub struct VoucherStatusRow {
+    pub draft_id: String,
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct VoucherStatusReply {
+    pub ok: bool,
+    pub statuses: Vec<VoucherStatusRow>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn phone_voucher_status(_app: AppHandle, _draft_ids: Vec<String>) -> VoucherStatusReply {
+    VoucherStatusReply { ok: false, statuses: Vec::new(), error: Some("NOT_AVAILABLE".into()) }
+}
+
 #[tauri::command]
 pub async fn phone_pull_fy(_app: AppHandle, _company_id: String, _device_label: String) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }

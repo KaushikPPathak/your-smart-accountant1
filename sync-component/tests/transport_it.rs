@@ -144,6 +144,36 @@ async fn phone_reports_its_device_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn paired_phone_asks_for_voucher_status() {
+    let dir = std::env::temp_dir().join(format!("status-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(sync_component::transport::VOUCHER_STATUS),
+        "t-1\tready\t\nt-2\tposted\tS/1\nt-3\tno_form\t\n",
+    )
+    .unwrap();
+
+    let pc = Identity::generate("pc.test").unwrap();
+    let phone = Identity::generate("phone.test").unwrap();
+    let mut pc_peers = Peers::default();
+    pc_peers.pair_identity(&phone);
+    let mut phone_peers = Peers::default();
+    phone_peers.pair_identity(&pc);
+    let store = Store::open(&temp_db("status"), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir.clone());
+    let addr = node.local_addr().unwrap();
+    tokio::spawn(node.run());
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
+
+    let ids = vec!["t-1".to_string(), "t-2".to_string(), "t-3".to_string(), "t-9".to_string()];
+    let text = client.voucher_status(addr, &pc.device_id, &ids).await.unwrap();
+    assert_eq!(
+        text,
+        "t-1\tready\t\nt-2\tposted\tS/1\nt-3\tno_form\t\nt-9\tunknown\t"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn paired_phone_pulls_one_companys_snapshot() {
     let dir = std::env::temp_dir().join(format!("snapshot-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

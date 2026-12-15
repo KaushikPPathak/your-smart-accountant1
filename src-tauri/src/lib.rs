@@ -290,6 +290,8 @@ pub fn run() {
             pc_pairing::pc_list_vouchers,
             pc_pairing::pc_publish_fy_snapshot,
             pc_pairing::pc_fetch_log,
+            pc_pairing::pc_publish_voucher_status,
+            phone_pairing::phone_voucher_status,
             phone_pairing::phone_pair_start,
             phone_pairing::phone_pair_status,
             phone_pairing::phone_pair_decide,

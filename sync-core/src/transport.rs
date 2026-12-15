@@ -156,6 +156,34 @@ impl PhoneClient {
         protocol::bytes_field(&m, "snapshot").map_err(|_| TransportError::BadReceipt("WIRE"))
     }
 
+    /// Ask the PC what it has done with these vouchers. Returns one line per voucher:
+    /// `draft_id<TAB>state<TAB>detail`, with state `ready`, `posted`, `no_form` or `unknown`.
+    pub async fn voucher_status(&self, addr: SocketAddr, pc_device_id: &str, draft_ids: &[String]) -> Result<String, TransportError> {
+        let conn = self.connect_pc(addr, pc_device_id).await?;
+        let ids = Value::Array(draft_ids.iter().map(|id| Value::Text(id.clone())).collect());
+        let request = cbor::encode(&map(vec![
+            ("req", Value::Text("voucher_status".into())),
+            ("ids", ids),
+        ]))
+        .map_err(|_| TransportError::BadReceipt("ENCODE"))?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
+        send.write_all(&request).await.map_err(io_err)?;
+        send.finish().map_err(io_err)?;
+        let reply = recv.read_to_end(MAX_MESSAGE_BYTES).await.map_err(io_err)?;
+        conn.close(0u32.into(), b"done");
+        let m = match cbor::decode(&reply).map_err(|_| TransportError::BadReceipt("NON_CANONICAL"))? {
+            Value::Map(m) => m,
+            _ => return Err(TransportError::BadReceipt("WIRE")),
+        };
+        if let Some(Value::Text(reason)) = protocol::field(&m, "error") {
+            return Err(TransportError::Refused(reason.clone()));
+        }
+        match protocol::field(&m, "statuses") {
+            Some(Value::Text(t)) => Ok(t.clone()),
+            _ => Err(TransportError::BadReceipt("WIRE")),
+        }
+    }
+
     /// Send one signed message to the PC at `addr` and return its verified receipt.
     pub async fn send(&self, addr: SocketAddr, pc_device_id: &str, env: &Envelope, sig: &[u8]) -> Result<Receipt, TransportError> {
         let conn = self.connect_pc(addr, pc_device_id).await?;

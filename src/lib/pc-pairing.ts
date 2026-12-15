@@ -88,6 +88,13 @@ export interface PcFetchLogReply {
   error?: string | null;
 }
 
+/** Save the status of each direct voucher for phones to read. */
+export async function pcPublishVoucherStatus(text: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_voucher_status", { text });
+  if (!r.ok) throw new Error(r.error ?? "SAVE_FAILED");
+}
+
 /** Phones that fetched books from this PC, newest first. */
 export async function pcFetchLog(): Promise<PcFetchLogReply> {
   const { invoke } = await import("@tauri-apps/api/core");

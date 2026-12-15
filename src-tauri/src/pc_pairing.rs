@@ -170,6 +170,30 @@ pub async fn pc_fetch_log() -> FetchLogReply {
     }
 }
 
+/// Save the status of each direct voucher (tab-separated lines) for phones to read.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pc_publish_voucher_status(text: String) -> PublishReply {
+    let result = (|| -> Result<(), String> {
+        let base = std::env::var("LOCALAPPDATA").map_err(|_| "NO_DATA_FOLDER".to_string())?;
+        let dir = std::path::PathBuf::from(base).join("AccountingSync");
+        std::fs::create_dir_all(&dir).map_err(|_| "SAVE_FAILED".to_string())?;
+        let tmp = dir.join("voucher-status.txt.tmp");
+        std::fs::write(&tmp, text.as_bytes()).map_err(|_| "SAVE_FAILED".to_string())?;
+        std::fs::rename(&tmp, dir.join("voucher-status.txt")).map_err(|_| "SAVE_FAILED".to_string())
+    })();
+    match result {
+        Ok(()) => PublishReply { ok: true, error: None },
+        Err(code) => PublishReply { ok: false, error: Some(code) },
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn pc_publish_voucher_status(_text: String) -> PublishReply {
+    PublishReply { ok: false, error: Some("NOT_AVAILABLE".into()) }
+}
+
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn pc_fetch_log() -> FetchLogReply {

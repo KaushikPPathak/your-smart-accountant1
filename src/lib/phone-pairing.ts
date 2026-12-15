@@ -58,6 +58,36 @@ export interface PhonePullStatus {
 }
 
 /** Ask the PC for its FY data and save it on the phone. */
+export interface PhoneVoucherStatus {
+  draft_id: string;
+  /** ready, posted, no_form or unknown */
+  state: string;
+  /** The voucher number when posted. */
+  detail: string;
+}
+
+/** What the PC has done with the vouchers this phone sent. */
+export async function phoneVoucherStatus(draftIds: string[]): Promise<{ ok: boolean; statuses: PhoneVoucherStatus[]; error?: string | null }> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke("phone_voucher_status", { draftIds });
+}
+
+/** Plain words for a voucher's status on the phone. */
+export function describeVoucherState(state: string, detail: string): string {
+  switch (state) {
+    case "ready":
+      return "Received by the PC. Ready to post on the PC.";
+    case "posted":
+      return detail ? `Posted on the PC as ${detail}.` : "Posted on the PC.";
+    case "no_form":
+      return "Received by the PC, but it cannot be posted: no voucher form.";
+    case "unknown":
+      return "Not yet seen by the PC. Open the PC app and press Sync now.";
+    default:
+      return "Status not known.";
+  }
+}
+
 /** The phone's model name, as the PC shows it (for example LG-K41S). */
 export function phoneDeviceLabel(): string {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";

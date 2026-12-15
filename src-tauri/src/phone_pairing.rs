@@ -112,6 +112,69 @@ fn sync_error(code: &str) -> SyncStatus {
     SyncStatus { ok: false, sent: 0, pending: 0, stopped: None, error: Some(code.into()) }
 }
 
+/// The PC's status for one voucher the phone sent.
+#[derive(serde::Serialize)]
+pub struct VoucherStatusRow {
+    pub draft_id: String,
+    /// ready, posted, no_form or unknown
+    pub state: String,
+    /// The voucher number when posted.
+    pub detail: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct VoucherStatusReply {
+    pub ok: bool,
+    pub statuses: Vec<VoucherStatusRow>,
+    pub error: Option<String>,
+}
+
+/// Ask the paired PC what it has done with these vouchers.
+#[tauri::command]
+pub async fn phone_voucher_status(app: AppHandle, draft_ids: Vec<String>) -> VoucherStatusReply {
+    use sync_core::identity::Peers;
+    use sync_core::phone_outbox::sync_address_for;
+    use sync_core::transport::PhoneClient;
+
+    let fail = |code: &str| VoucherStatusReply { ok: false, statuses: Vec::new(), error: Some(code.into()) };
+    if draft_ids.is_empty() {
+        return VoucherStatusReply { ok: true, statuses: Vec::new(), error: None };
+    }
+    let state = with_pairing(&app, |p| (p.identity().clone(), p.paired_pc()));
+    let (identity, pc) = match state {
+        Ok((id, Ok(Some(pc)))) => (id, pc),
+        Ok((_, Ok(None))) => return fail("NOT_PAIRED"),
+        Ok((_, Err(code))) | Err(code) => return fail(&code),
+    };
+    let addr = match sync_address_for(&pc.address) {
+        Ok(a) => a,
+        Err(code) => return fail(&code),
+    };
+    let mut peers = Peers::default();
+    peers.pair(&pc.device_id, &pc.sign_public_key);
+    let client = match PhoneClient::bind(identity, peers).await {
+        Ok(c) => c,
+        Err(_) => return fail("NETWORK_UNAVAILABLE"),
+    };
+    let text = match client.voucher_status(addr, &pc.device_id, &draft_ids).await {
+        Ok(t) => t,
+        Err(sync_core::transport::TransportError::Refused(code)) => return fail(&code),
+        Err(_) => return fail("NETWORK_UNAVAILABLE"),
+    };
+    let statuses = text
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 2).then(|| VoucherStatusRow {
+                draft_id: f[0].to_string(),
+                state: f[1].to_string(),
+                detail: f.get(2).unwrap_or(&"").to_string(),
+            })
+        })
+        .collect();
+    VoucherStatusReply { ok: true, statuses, error: None }
+}
+
 /// Result of pulling the PC's data, as the app shows it.
 #[derive(serde::Serialize)]
 pub struct PullStatus {
