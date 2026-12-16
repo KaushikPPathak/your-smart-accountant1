@@ -27,8 +27,8 @@ export function PhoneBottomNav() {
     <>
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur sm:hidden"
-        style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)" }}
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background sm:hidden"
+        style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 16px)" }}
       >
         <ul className="grid grid-cols-5">
           {MAIN.map((t) => {
@@ -39,11 +39,11 @@ export function PhoneBottomNav() {
                 <Link
                   to={t.to}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                  className={`flex min-h-[44px] flex-col items-center justify-center gap-0 py-1 text-[10px] font-medium ${
                     active ? "text-primary" : "text-muted-foreground"
                   }`}
                 >
-                  <Icon className="h-5 w-5" />
+                  <Icon className="h-4 w-4" />
                   {t.label}
                 </Link>
               </li>
@@ -53,9 +53,9 @@ export function PhoneBottomNav() {
             <button
               type="button"
               onClick={() => setMoreOpen(true)}
-              className="flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-muted-foreground"
+              className="flex min-h-[44px] w-full flex-col items-center justify-center gap-0 py-1 text-[10px] font-medium text-muted-foreground"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
               More
             </button>
           </li>

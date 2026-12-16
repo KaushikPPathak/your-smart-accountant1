@@ -57,24 +57,24 @@ export function DataOwnershipDialog() {
   return (
     <Dialog open={open} onOpenChange={() => { /* modal — can't dismiss without ack */ }}>
       <DialogContent
-        className="max-w-lg"
+        className="max-w-lg border-stone-500 bg-stone-900 text-white"
         onInteractOutside={(e) => e.preventDefault()}
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
+          <DialogTitle className="flex items-center gap-2 text-lg text-white">
+            <AlertTriangle className="h-5 w-5 text-amber-400" />
             Please read — your data lives on this device
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-base text-stone-200">
             Before you start entering vouchers, we need you to understand how
             your data is stored on this installation.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 text-sm">
-          <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3">
-            <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="space-y-3 text-base leading-relaxed text-white sm:text-sm">
+          <div className="flex items-start gap-2 rounded-md border border-stone-500 bg-stone-800 p-3">
+            <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-white" />
             <p>
               Every company, voucher, ledger, item and setting you create is
               saved <strong>only on this computer</strong>. Nothing about your
@@ -82,13 +82,13 @@ export function DataOwnershipDialog() {
             </p>
           </div>
 
-          <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div className="flex items-start gap-2 rounded-md border border-red-400 bg-red-950 p-3">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
             <div>
-              <p className="font-medium text-destructive">
+              <p className="font-semibold text-red-200">
                 A fresh install on a new device starts empty.
               </p>
-              <p className="mt-1 text-destructive/90">
+              <p className="mt-1 text-white">
                 Normal version updates through the installer or auto-updater
                 <strong> keep all your data</strong> — the update writes only
                 to the program folder, never to your data folder. But if you
@@ -100,8 +100,8 @@ export function DataOwnershipDialog() {
             </div>
           </div>
 
-          <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3">
-            <HardDriveDownload className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="flex items-start gap-2 rounded-md border border-stone-500 bg-stone-800 p-3">
+            <HardDriveDownload className="mt-0.5 h-4 w-4 shrink-0 text-white" />
             <p>
               Take a backup regularly from{" "}
               <strong>Housekeeping → Backup &amp; Restore</strong>, or connect
@@ -112,11 +112,11 @@ export function DataOwnershipDialog() {
           </div>
         </div>
 
-        <label className="mt-2 flex items-start gap-2 rounded-md border p-3 text-sm">
+        <label className="mt-2 flex items-start gap-2 rounded-md border border-stone-500 bg-stone-800 p-3 text-base text-white sm:text-sm">
           <Checkbox
             checked={checked}
             onCheckedChange={(v) => setChecked(v === true)}
-            className="mt-0.5"
+            className="mt-0.5 h-5 w-5 border-white"
           />
           <span>
             I understand my data is on this device only, and I&apos;m
