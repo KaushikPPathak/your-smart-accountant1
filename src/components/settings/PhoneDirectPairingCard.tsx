@@ -14,6 +14,8 @@ import { PcDataView } from "@/components/settings/PcDataView";
 import { useCompany } from "@/lib/company-context";
 import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
 import { VoucherStatusList, rememberTestVoucher } from "@/components/settings/VoucherStatusList";
+import { scanPcQrCode } from "@/lib/phone-scan";
+import { takePendingDirectCode } from "@/lib/phone-direct-pending";
 import { describeAddressProblem, describeSyncProblem, phoneFySnapshot, phonePullFy, phoneQueueVoucher, phoneSyncNow, phonePairCancel, phonePairDecide, phonePairStart, phonePairStatus } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
@@ -26,23 +28,21 @@ export function PhoneDirectPairingCard() {
 
   async function scanPcCode() {
     setScanNote(null);
-    setBusy(true);
-    try {
-      const { checkPermissions, requestPermissions, scan, Format } = await import("@tauri-apps/plugin-barcode-scanner");
-      if ((await checkPermissions()) !== "granted" && (await requestPermissions()) !== "granted") {
-        setScanNote("Camera permission is needed to scan the code.");
-        return;
-      }
-      const result = await scan({ formats: [Format.QRCode], windowed: false });
-      setAddress(result.content);
-      setBusy(false);
-      await run(() => phonePairStart(result.content));
-    } catch (e) {
-      setScanNote(e instanceof Error ? e.message : "Scanning failed.");
-    } finally {
-      setBusy(false);
-    }
+    const scanned = await scanPcQrCode();
+    if (!scanned.ok) return setScanNote(scanned.error);
+    setAddress(scanned.content);
+    await run(() => phonePairStart(scanned.content));
   }
+
+  // A code scanned on the opening screen starts pairing here.
+  useEffect(() => {
+    const code = takePendingDirectCode();
+    if (code) {
+      setAddress(code);
+      void run(() => phonePairStart(code));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function addTestVoucher() {
     setSyncBusy(true);
