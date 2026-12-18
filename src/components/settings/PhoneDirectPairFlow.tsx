@@ -14,6 +14,7 @@ import { scanPcQrCode } from "@/lib/phone-scan";
 import { useCompany } from "@/lib/company-context";
 import { ensurePhoneCompany } from "@/lib/sync/phone-company";
 import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
+import { getBoundCompany, setBoundCompany, splitPcQr } from "@/lib/phone-bound-company";
 import {
   describeAddressProblem,
   describeSyncProblem,
@@ -50,12 +51,19 @@ export function PhoneDirectPairFlow() {
     }
   }
 
+  // Pairs with the ticket; the company named in the code (if any) is remembered.
+  async function pairWith(content: string) {
+    const { ticket, companyId } = splitPcQr(content);
+    setBoundCompany(companyId);
+    setAddress(ticket);
+    await run(() => phonePairStart(ticket));
+  }
+
   async function scanPcCode() {
     setScanNote(null);
     const scanned = await scanPcQrCode();
     if (!scanned.ok) return setScanNote(scanned.error);
-    setAddress(scanned.content);
-    await run(() => phonePairStart(scanned.content));
+    await pairWith(scanned.content);
   }
 
   useEffect(() => {
@@ -76,14 +84,23 @@ export function PhoneDirectPairFlow() {
     phonePairStatus().then(setReply).catch(() => undefined);
   }, []);
 
-  // Once paired, offer the companies the PC shares.
+  // Once paired: if the QR code named a company, that one only is added to the phone.
+  // Otherwise offer the companies the PC shares.
   useEffect(() => {
     if (state !== "paired") return;
     setCompanyNote(null);
+    const bound = getBoundCompany();
     phoneListPcCompanies()
       .then((r) => {
-        if (r.ok) setPcCompanies(r.companies);
-        else setCompanyNote(describeSyncProblem(r.error));
+        if (!r.ok) return setCompanyNote(describeSyncProblem(r.error));
+        if (!bound) return setPcCompanies(r.companies);
+        const c = r.companies.find((x) => x.id === bound);
+        if (!c) {
+          setPcCompanies([]);
+          return setCompanyNote("The PC's QR code is for a company the PC does not share yet. Turn on sync for it on the PC, then scan again.");
+        }
+        setPcCompanies([c]);
+        if (!memberships.some((m) => m.company_id === c.id)) void addCompany(c);
       })
       .catch(() => setCompanyNote("Could not list the PC's companies."));
   }, [state]);
@@ -135,7 +152,7 @@ export function PhoneDirectPairFlow() {
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
               />
-              <Button onClick={() => run(() => phonePairStart(address))} disabled={busy || !address.trim()}>
+              <Button onClick={() => pairWith(address)} disabled={busy || !address.trim()}>
                 Pair
               </Button>
             </div>

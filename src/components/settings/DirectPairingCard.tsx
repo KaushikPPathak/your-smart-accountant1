@@ -35,14 +35,17 @@ export function DirectPairingCard() {
   const [busy, setBusy] = useState(false);
   const [addr, setAddr] = useState<string | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const { activeCompanyId: qrCompanyId } = useCompany();
+  // The QR code also names the company selected here, so the phone fetches only that one.
+  const qrText = addr && qrCompanyId ? `${addr}|co=${qrCompanyId}` : addr;
 
   useEffect(() => {
-    if (!addr) {
+    if (!qrText) {
       setQrUrl(null);
       return;
     }
-    QRCode.toDataURL(addr, { width: 220, margin: 1 }).then(setQrUrl).catch(() => setQrUrl(null));
-  }, [addr]);
+    QRCode.toDataURL(qrText, { width: 220, margin: 1 }).then(setQrUrl).catch(() => setQrUrl(null));
+  }, [qrText]);
   const [vouchers, setVouchers] = useState<PcVoucher[] | null>(null);
   const [fetches, setFetches] = useState<PcFetchRow[] | null>(null);
   const [dismissed, setDismissed] = useState<string[]>(() => {
