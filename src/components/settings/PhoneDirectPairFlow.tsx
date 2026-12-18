@@ -11,12 +11,20 @@ import { Input } from "@/components/ui/input";
 import { isAndroidRuntime } from "@/lib/native-bridge";
 import { describePairProblem, isInProgress, needsDecision, type PcPairReply } from "@/lib/pc-pairing";
 import { scanPcQrCode } from "@/lib/phone-scan";
+import { useCompany } from "@/lib/company-context";
+import { ensurePhoneCompany } from "@/lib/sync/phone-company";
+import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
 import {
   describeAddressProblem,
+  describeSyncProblem,
+  phoneFySnapshot,
+  phoneListPcCompanies,
   phonePairCancel,
   phonePairDecide,
   phonePairStart,
   phonePairStatus,
+  phonePullFy,
+  type PcCompany,
 } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairFlow() {
@@ -24,6 +32,12 @@ export function PhoneDirectPairFlow() {
   const [reply, setReply] = useState<PcPairReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
+  const [pcCompanies, setPcCompanies] = useState<PcCompany[] | null>(null);
+  const [companyNote, setCompanyNote] = useState<string | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const { memberships, refresh } = useCompany();
+  const state = reply?.state;
+  const idle = !reply || state === "idle" || state === "failed";
 
   async function run(action: () => Promise<PcPairReply>) {
     setBusy(true);
@@ -62,10 +76,40 @@ export function PhoneDirectPairFlow() {
     phonePairStatus().then(setReply).catch(() => undefined);
   }, []);
 
-  if (!isAndroidRuntime()) return null;
+  // Once paired, offer the companies the PC shares.
+  useEffect(() => {
+    if (state !== "paired") return;
+    setCompanyNote(null);
+    phoneListPcCompanies()
+      .then((r) => {
+        if (r.ok) setPcCompanies(r.companies);
+        else setCompanyNote(describeSyncProblem(r.error));
+      })
+      .catch(() => setCompanyNote("Could not list the PC's companies."));
+  }, [state]);
 
-  const state = reply?.state;
-  const idle = !reply || state === "idle" || state === "failed";
+  async function addCompany(c: PcCompany) {
+    setAddingId(c.id);
+    setCompanyNote(null);
+    try {
+      await ensurePhoneCompany(c.id, c.name);
+      const pull = await phonePullFy(c.id);
+      if (!pull.ok) {
+        setCompanyNote(`${c.name} is on this phone, but its books are not here yet: ${describeSyncProblem(pull.error)}`);
+      } else {
+        const saved = await phoneFySnapshot(c.id);
+        if (saved.ok && saved.json) await applyPcBooksToCache(c.id, saved.json);
+        setCompanyNote(`${c.name} added to this phone with the PC's books.`);
+      }
+      await refresh();
+    } catch {
+      setCompanyNote(`Could not add ${c.name}.`);
+    } finally {
+      setAddingId(null);
+    }
+  }
+
+  if (!isAndroidRuntime()) return null;
 
   return (
     <div className="space-y-3">
@@ -127,7 +171,34 @@ export function PhoneDirectPairFlow() {
       )}
 
       {state === "paired" && (
-        <p className="text-sm">Paired with your PC. It can now sync with this phone directly.</p>
+        <div className="space-y-2">
+          <p className="text-sm">Paired with your PC. It can now sync with this phone directly.</p>
+          <p className="text-sm font-medium">Companies on your PC</p>
+          {pcCompanies === null && !companyNote && (
+            <p className="text-xs text-muted-foreground">Loading…</p>
+          )}
+          {pcCompanies?.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              The PC shares no companies yet. Open Smart Accountant on the PC with sync turned on, then try again.
+            </p>
+          )}
+          {pcCompanies?.map((c) => {
+            const onPhone = memberships.some((m) => m.company_id === c.id);
+            return (
+              <div key={c.id} className="flex items-center justify-between gap-2 rounded-md border p-2">
+                <span className="text-sm">{c.name}</span>
+                {onPhone ? (
+                  <span className="text-xs text-muted-foreground">On this phone</span>
+                ) : (
+                  <Button size="sm" onClick={() => addCompany(c)} disabled={addingId !== null}>
+                    {addingId === c.id ? "Adding…" : "Add to this phone"}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+          {companyNote && <p className="text-sm text-muted-foreground">{companyNote}</p>}
+        </div>
       )}
     </div>
   );

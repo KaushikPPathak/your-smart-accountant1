@@ -213,3 +213,31 @@ async fn paired_phone_pulls_one_companys_snapshot() {
     let log = std::fs::read_to_string(dir.join(sync_component::transport::FETCH_LOG)).unwrap();
     assert!(log.contains("co-a") && log.contains("co-b") && log.contains("LG-K41S"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_phone_lists_the_companies_the_pc_shares() {
+    let dir = std::env::temp_dir().join(format!("companies-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(dir.join(sync_component::transport::COMPANY_INDEX));
+
+    let pc = Identity::generate("pc.test").unwrap();
+    let phone = Identity::generate("phone.test").unwrap();
+    let mut pc_peers = Peers::default();
+    pc_peers.pair_identity(&phone);
+    let mut phone_peers = Peers::default();
+    phone_peers.pair_identity(&pc);
+    let store = Store::open(&temp_db("companies"), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir.clone());
+    let addr = node.local_addr().unwrap();
+    tokio::spawn(node.run());
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
+
+    // No index written yet: the PC refuses.
+    match client.list_companies(addr, &pc.device_id).await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, "NO_SNAPSHOT"),
+        other => panic!("expected NO_SNAPSHOT, got {other:?}"),
+    }
+    std::fs::write(dir.join(sync_component::transport::COMPANY_INDEX), "co-a\tMontu Traders\nco-b\tAvni Exports\n").unwrap();
+    let text = client.list_companies(addr, &pc.device_id).await.unwrap();
+    assert_eq!(text, "co-a\tMontu Traders\nco-b\tAvni Exports\n");
+}

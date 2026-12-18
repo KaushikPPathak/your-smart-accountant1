@@ -72,6 +72,17 @@ export async function phoneVoucherStatus(draftIds: string[]): Promise<{ ok: bool
   return invoke("phone_voucher_status", { draftIds });
 }
 
+export interface PcCompany {
+  id: string;
+  name: string;
+}
+
+/** The companies the paired PC shares. */
+export async function phoneListPcCompanies(): Promise<{ ok: boolean; companies: PcCompany[]; error?: string | null }> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke("phone_list_pc_companies");
+}
+
 /** Plain words for a voucher's status on the phone. */
 export function describeVoucherState(state: string, detail: string): string {
   switch (state) {

@@ -136,6 +136,7 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
                     };
                     status_reply(ctx, &ids).await
                 }
+                "companies" => companies_reply(ctx).await,
                 "fy_pull" => {
                     let company = match protocol::field(&m, "company") {
                         Some(Value::Text(c)) => c.clone(),
@@ -204,6 +205,23 @@ async fn status_reply(ctx: &Arc<PcContext>, ids: &[String]) -> Vec<u8> {
         .collect();
     cbor::encode(&map(vec![("statuses", Value::Text(lines.join("\n")))])).expect("status reply encodable")
 }
+
+/// The companies the PC can share, from the index the desktop app writes next to the
+/// snapshots. Refused if the PC has not written an index yet.
+async fn companies_reply(ctx: &Arc<PcContext>) -> Vec<u8> {
+    let Some(dir) = ctx.snapshot.clone() else {
+        return error_reply("NO_SNAPSHOT");
+    };
+    match tokio::task::spawn_blocking(move || std::fs::read_to_string(dir.join(COMPANY_INDEX))).await {
+        Ok(Ok(text)) if text.len() + 1024 <= MAX_MESSAGE_BYTES => {
+            cbor::encode(&map(vec![("companies", Value::Text(text))])).expect("company reply encodable")
+        }
+        _ => error_reply("NO_SNAPSHOT"),
+    }
+}
+
+/// The index of companies the PC shares: one line per company, `id<TAB>name`.
+pub const COMPANY_INDEX: &str = "companies.txt";
 
 /// The file the desktop app writes with the status of each direct voucher.
 pub const VOUCHER_STATUS: &str = "voucher-status.txt";

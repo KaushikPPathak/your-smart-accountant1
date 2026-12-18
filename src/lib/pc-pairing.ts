@@ -89,6 +89,13 @@ export interface PcFetchLogReply {
 }
 
 /** Save the status of each direct voucher for phones to read. */
+/** Save the companies the PC shares (one `id<TAB>name` line each) for phones to list. */
+export async function pcPublishCompanyIndex(text: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_company_index", { text });
+  if (!r.ok) throw new Error(r.error ?? "SAVE_FAILED");
+}
+
 export async function pcPublishVoucherStatus(text: string): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_voucher_status", { text });

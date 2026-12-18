@@ -93,6 +93,24 @@ pub async fn phone_voucher_status(_app: AppHandle, _draft_ids: Vec<String>) -> V
     VoucherStatusReply { ok: false, statuses: Vec::new(), error: Some("NOT_AVAILABLE".into()) }
 }
 
+#[derive(serde::Serialize)]
+pub struct PcCompany {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct PcCompaniesReply {
+    pub ok: bool,
+    pub companies: Vec<PcCompany>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn phone_list_pc_companies(_app: AppHandle) -> PcCompaniesReply {
+    PcCompaniesReply { ok: false, companies: Vec::new(), error: Some("NOT_AVAILABLE".into()) }
+}
+
 #[tauri::command]
 pub async fn phone_pull_fy(_app: AppHandle, _company_id: String, _device_label: String) -> PullStatus {
     PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }

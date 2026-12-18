@@ -9,7 +9,8 @@ import { isAndroidTauri } from "@/lib/native-bridge";
 import { isSyncOn } from "@/lib/sync/sync-setup";
 import { publishFySnapshot } from "@/lib/sync/fy-snapshot";
 import { phoneSyncNow } from "@/lib/phone-pairing";
-import { pcListVouchers, pcPublishVoucherStatus } from "@/lib/pc-pairing";
+import { pcListVouchers, pcPublishCompanyIndex, pcPublishVoucherStatus } from "@/lib/pc-pairing";
+import { offlineDb } from "@/lib/offline/db";
 import {
   DRAFTS_CHANGED,
   listPhoneDrafts,
@@ -96,6 +97,13 @@ async function tick(): Promise<void> {
           await pcPublishVoucherStatus(lines.join("\n")).catch((e) => console.warn("[drafts] status not saved:", e));
         }
       }
+      // The companies phones can add after pairing: the same ones whose snapshot is published.
+      const index: string[] = [];
+      for (const companyId of companies) {
+        const name = (await offlineDb.companies.get(companyId).catch(() => undefined))?.name ?? "Company";
+        index.push(`${companyId}\t${name.replace(/[\t\n\r]/g, " ")}`);
+      }
+      await pcPublishCompanyIndex(index.join("\n")).catch((e) => console.warn("[drafts] company list not saved:", e));
       for (const companyId of companies) {
         const r = await bounded(receivePhoneDrafts(companyId)).catch((e) => {
           logStepError("receive", companyId, e);

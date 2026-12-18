@@ -175,6 +175,58 @@ pub async fn phone_voucher_status(app: AppHandle, draft_ids: Vec<String>) -> Vou
     VoucherStatusReply { ok: true, statuses, error: None }
 }
 
+#[derive(serde::Serialize)]
+pub struct PcCompany {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct PcCompaniesReply {
+    pub ok: bool,
+    pub companies: Vec<PcCompany>,
+    pub error: Option<String>,
+}
+
+/// The companies the paired PC shares, for adding them to this phone.
+#[tauri::command]
+pub async fn phone_list_pc_companies(app: AppHandle) -> PcCompaniesReply {
+    use sync_core::identity::Peers;
+    use sync_core::phone_outbox::sync_address_for;
+    use sync_core::transport::PhoneClient;
+
+    let fail = |code: &str| PcCompaniesReply { ok: false, companies: Vec::new(), error: Some(code.into()) };
+    let state = with_pairing(&app, |p| (p.identity().clone(), p.paired_pc()));
+    let (identity, pc) = match state {
+        Ok((id, Ok(Some(pc)))) => (id, pc),
+        Ok((_, Ok(None))) => return fail("NOT_PAIRED"),
+        Ok((_, Err(code))) | Err(code) => return fail(&code),
+    };
+    let addr = match sync_address_for(&pc.address) {
+        Ok(a) => a,
+        Err(code) => return fail(&code),
+    };
+    let mut peers = Peers::default();
+    peers.pair(&pc.device_id, &pc.sign_public_key);
+    let client = match PhoneClient::bind(identity, peers).await {
+        Ok(c) => c,
+        Err(_) => return fail("NETWORK_UNAVAILABLE"),
+    };
+    let text = match client.list_companies(addr, &pc.device_id).await {
+        Ok(t) => t,
+        Err(sync_core::transport::TransportError::Refused(code)) => return fail(&code),
+        Err(_) => return fail("NETWORK_UNAVAILABLE"),
+    };
+    let companies = text
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 2 && !f[0].is_empty()).then(|| PcCompany { id: f[0].to_string(), name: f[1].to_string() })
+        })
+        .collect();
+    PcCompaniesReply { ok: true, companies, error: None }
+}
+
 /// Result of pulling the PC's data, as the app shows it.
 #[derive(serde::Serialize)]
 pub struct PullStatus {
