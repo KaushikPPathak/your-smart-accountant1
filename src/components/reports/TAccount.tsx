@@ -146,6 +146,7 @@ export function TAccount({
             )}
           </div>
         )}
+        <div className="hidden sm:block">
         {/* Column headers */}
         <div className="grid grid-cols-1 border-b-2 border-foreground bg-muted/40 sm:grid-cols-2 print:grid-cols-2 text-[11px] font-semibold uppercase tracking-wide print:border-black print:text-[10px]">
           <div className="flex min-w-0 items-center gap-2 border-b-2 border-foreground px-2 py-1.5 sm:border-b-0 sm:border-r-2 print:border-b-0 print:border-r-2 print:border-black">
@@ -202,6 +203,34 @@ export function TAccount({
             <span className="w-[6.5rem] shrink-0 print:w-[5rem]" />
             <span className="w-[6.5rem] shrink-0 whitespace-nowrap text-right font-mono tabular-nums print:w-[5rem]">{rightTotal}</span>
           </div>
+        </div>
+        </div>
+        {/* Phone: stacked. Each side shows its own rows and its own total. */}
+        <div className="sm:hidden">
+          {[
+            { header: leftHeader, rows: leftRows, total: leftTotal },
+            { header: rightHeader, rows: rightRows, total: rightTotal },
+          ].map((side, si) => (
+            <div key={`side-${si}`} className={cn(si === 0 && "border-b-2 border-foreground")}>
+              <div className="flex items-center gap-2 border-b-2 border-foreground bg-muted/40 px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide">
+                <span className="min-w-0 flex-1 truncate">{loc(side.header, lang)}</span>
+                <span className="w-[7.5rem] shrink-0 whitespace-nowrap text-right">{loc(amountHeader, lang)}</span>
+              </div>
+              {side.rows.length === 0 ? (
+                <div className="px-3 py-6 text-center text-sm text-muted-foreground">—</div>
+              ) : (
+                side.rows.map((row, i) => (
+                  <div key={`m-${si}-${i}`} className={cn(i !== 0 && "border-t border-foreground/60")}>
+                    <RowCell row={row} />
+                  </div>
+                ))
+              )}
+              <div className="flex items-center gap-2 border-t-2 border-foreground bg-muted/50 px-2 py-1.5 text-[12px] font-semibold">
+                <span className="min-w-0 flex-1 truncate">{totalLabel}</span>
+                <span className="w-[7.5rem] shrink-0 whitespace-nowrap text-right font-mono tabular-nums">{side.total}</span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
