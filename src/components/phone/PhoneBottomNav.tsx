@@ -28,7 +28,7 @@ export function PhoneBottomNav() {
       <nav
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background sm:hidden"
-        style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 16px)" }}
+        style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 48px)" }}
       >
         <ul className="grid grid-cols-5">
           {MAIN.map((t) => {

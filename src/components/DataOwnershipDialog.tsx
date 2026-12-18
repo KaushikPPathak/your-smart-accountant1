@@ -66,7 +66,7 @@ export function DataOwnershipDialog() {
             <AlertTriangle className="h-5 w-5 text-amber-400" />
             Please read — your data lives on this device
           </DialogTitle>
-          <DialogDescription className="text-base text-stone-200">
+          <DialogDescription className="text-base text-white">
             Before you start entering vouchers, we need you to understand how
             your data is stored on this installation.
           </DialogDescription>
@@ -85,7 +85,7 @@ export function DataOwnershipDialog() {
           <div className="flex items-start gap-2 rounded-md border border-red-400 bg-red-950 p-3">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
             <div>
-              <p className="font-semibold text-red-200">
+              <p className="font-semibold text-white">
                 A fresh install on a new device starts empty.
               </p>
               <p className="mt-1 text-white">
