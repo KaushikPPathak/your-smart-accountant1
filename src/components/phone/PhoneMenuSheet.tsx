@@ -83,7 +83,7 @@ export function PhoneMenuSheet() {
             <SheetTitle>Menu</SheetTitle>
             <SheetDescription>The screens you use most on the phone.</SheetDescription>
           </SheetHeader>
-          <div className="flex-1 overflow-y-auto px-2 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+          <div className="flex-1 overflow-y-auto px-2 pb-[calc(3rem+env(safe-area-inset-bottom,0px))]">
             {PHONE_MENU.map((section) => (
               <div key={section.title} className="py-2">
                 <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

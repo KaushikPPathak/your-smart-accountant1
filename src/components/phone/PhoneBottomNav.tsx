@@ -63,7 +63,7 @@ export function PhoneBottomNav() {
       </nav>
 
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent side="bottom" className="rounded-t-2xl pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+        <SheetContent side="bottom" className="rounded-t-2xl pb-[calc(3rem+env(safe-area-inset-bottom,0px))]">
           <SheetHeader className="text-left">
             <SheetTitle>More</SheetTitle>
             <SheetDescription>Other sections of your books.</SheetDescription>
