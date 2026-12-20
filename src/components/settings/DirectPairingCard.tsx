@@ -66,10 +66,11 @@ export function DirectPairingCard() {
     }
   }
 
-  // Only the latest fetch per phone, newest first: the list shows what each phone has now.
+  // Fetches of the company selected on this page only, latest per phone, newest first.
   const latestFetches = (() => {
     const byDevice = new Map<string, PcFetchRow>();
-    for (const f of [...(fetches ?? [])].sort((a, b) => b.at - a.at)) {
+    const mine = (fetches ?? []).filter((f) => f.company_id === qrCompanyId);
+    for (const f of [...mine].sort((a, b) => b.at - a.at)) {
       if (!byDevice.has(f.device_id)) byDevice.set(f.device_id, f);
     }
     return [...byDevice.values()];
@@ -290,6 +291,9 @@ export function DirectPairingCard() {
             <Button variant="ghost" size="sm" onClick={loadFetches}>Refresh</Button>
           </div>
           {fetches && fetches.length === 0 && <p className="text-sm text-muted-foreground">No phone has fetched books yet.</p>}
+          {fetches && qrCompanyId && fetches.length > 0 && latestFetches.length === 0 && (
+            <p className="text-sm text-muted-foreground">No phone has fetched this company's books yet.</p>
+          )}
           {latestFetches.map((f) => (
             <div key={f.device_id} className="rounded-md border p-2 text-sm">
               <p>{f.device_name || "Phone"} · {companyName(f.company_id)}</p>
