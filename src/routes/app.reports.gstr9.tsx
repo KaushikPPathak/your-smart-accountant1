@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { isGstnGstr2b, readGstnGstr2b } from "@/lib/gstr2b-gstn";
 import { PhoneReportHeading } from "@/components/reports/PhoneReportHeading";
 import { printOrViewOnPhone } from "@/components/reports/ReportViewer";
 import { isAndroidTauri } from "@/lib/native-bridge";
@@ -300,6 +301,31 @@ function normaliseTaxAmount(value: unknown): Gstr9TaxAmount {
     sgst: numberValue(String(source.sgst ?? 0)),
     cess: numberValue(String(source.cess ?? 0)),
   };
+}
+
+/**
+ * Reads a GST JSON file. Windows often saves JSON with a byte-order mark, which JSON.parse
+ * rejects, so it is removed first.
+ */
+function parseGstJson(text: string): unknown {
+  const clean = text.replace(/^\uFEFF/, "").trim();
+  try {
+    return JSON.parse(clean);
+  } catch {
+    throw new Error("This file is not valid JSON. Download it again from the source and choose that file.");
+  }
+}
+
+/**
+ * Stops the import when the file has none of the keys this page reads, instead of loading
+ * zero figures. Nothing is changed in that case.
+ */
+function refuseUnknownLayout(root: Record<string, unknown>, keys: string[], what: string): void {
+  if (keys.some((key) => root[key] !== undefined)) return;
+  throw new Error(
+    `This is not a ${what} file in the layout this page reads, so nothing was loaded. ` +
+      "GST portal files are not read yet; send a sample to the developer.",
+  );
 }
 
 function normaliseGstr1Import(value: unknown): {
@@ -957,7 +983,28 @@ function Gstr2bInputPanel({
   const importJson = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
+      const parsed = parseGstJson(text);
+      if (isGstnGstr2b(parsed)) {
+        // A GST portal file is one month: replace only that month and keep the others.
+        const month = readGstnGstr2b(parsed);
+        if (!gstr2bPeriodsForFinancialYear(financialYear).includes(month.monthLabel)) {
+          throw new Error(`This GSTR-2B is for ${month.monthLabel}, which is not in FY ${financialYear}. Nothing was loaded.`);
+        }
+        setPeriods((prev) =>
+          prev.map((p) =>
+            p.period === month.monthLabel
+              ? { period: p.period, itcAvailable: month.itcAvailable, itcNotAvailable: month.itcNotAvailable }
+              : p,
+          ),
+        );
+        setSourceReference(`GST portal GSTR-2B · ${month.gstin} · ${month.rtnprd}`);
+        setTab("IMPORT");
+        setMessage(
+          `GSTR-2B for ${month.monthLabel} loaded (${month.invoiceCount} invoices). Review the figures, then click Save imported GSTR-2B.`,
+        );
+        return;
+      }
+      refuseUnknownLayout(parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}, ["periods", "gstr2b"], "GSTR-2B");
       const imported = normaliseGstr2bImport(parsed, financialYear);
       setPeriods(imported.periods);
       if (imported.sourceName) setSourceName(imported.sourceName);
@@ -1218,7 +1265,8 @@ function Gstr9ItcInputPanel({
   const importJson = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const parsed = parseGstJson(text) as Record<string, unknown>;
+      refuseUnknownLayout(parsed, ["itcTables", "table6", "table7", "table8"], "GSTR-9 table");
 
       const root = parsed.itcTables &&
         typeof parsed.itcTables === "object"
@@ -1818,7 +1866,8 @@ function Gstr3bInputPanel({
   const importJson = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
+      const parsed = parseGstJson(text);
+      refuseUnknownLayout(parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}, ["periods", "gstr3b"], "GSTR-3B");
 
       const imported = normaliseGstr3bImport(
         parsed,
@@ -2809,7 +2858,8 @@ function Gstr1InputPanel({
   const importJson = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
+      const parsed = parseGstJson(text);
+      refuseUnknownLayout(parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}, ["gstr1", "table4", "table5"], "GSTR-1");
       const imported = normaliseGstr1Import(parsed);
       setTable4(imported.table4);
       setTable5(imported.table5);
