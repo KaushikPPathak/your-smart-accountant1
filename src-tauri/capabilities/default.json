@@ -42,6 +42,8 @@
       "allow": [
         { "path": "$APPLOCALDATA" },
         { "path": "$APPLOCALDATA/**" },
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" },
         { "path": "$TEMP" },
         { "path": "$TEMP/**" },
         { "path": "$DOWNLOAD" },

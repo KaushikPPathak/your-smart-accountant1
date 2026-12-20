@@ -41,8 +41,10 @@ class SaveToDownloadsArgs {
     var filePath: String? = null
     var fileName: String? = null
     var mime: String? = null
-    /** Sub-folder under Download, e.g. "Your Mehtaji/Acme/Reports". */
+    /** Sub-folder under Download, e.g. "Your Mehtaji/Acme/Reports". Empty means Download itself. */
     var folder: String? = null
+    /** Replace the file this app saved earlier with the same name, instead of adding "name (1)". */
+    var overwrite: Boolean? = null
 }
 
 @InvokeArg
@@ -157,11 +159,34 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
         }
         val name = (args.fileName ?: source.name).replace(Regex("[\\\\/:*?\"<>|]"), "_")
         val folder = (args.folder ?: "Your Mehtaji").replace(Regex("[\\\\:*?\"<>|]"), "_").trim('/')
+        // An empty folder means the Downloads root itself (no sub-folder).
+        val relativePath = if (folder.isEmpty()) "Download/" else "Download/$folder"
+        val displayPath = if (folder.isEmpty()) "Downloads/$name" else "Downloads/$folder/$name"
         val resolver = activity.contentResolver
+        // Overwrite the file this app saved under the same name, so repeated saves (the books
+        // copy) do not pile up as "name (1)". If the app may not change it, save a new copy.
+        if (args.overwrite == true) {
+            val existing = findDownload(resolver, name, relativePath)
+            if (existing != null) {
+                try {
+                    // Read the new data first: opening the old copy for writing empties it, so a
+                    // failed read must never happen after that point.
+                    val bytes = source.readBytes()
+                    resolver.openOutputStream(existing, "wt")?.use { out -> out.write(bytes) }
+                        ?: throw IllegalStateException("No output stream")
+                    val ret = JSObject()
+                    ret.put("displayPath", displayPath)
+                    invoke.resolve(ret)
+                    return
+                } catch (e: Exception) {
+                    // Not ours to change (for example after a reinstall): fall through and add a copy.
+                }
+            }
+        }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, args.mime ?: mimeFor(name))
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/$folder")
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -180,8 +205,23 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         val ret = JSObject()
-        ret.put("displayPath", "Downloads/$folder/$name")
+        ret.put("displayPath", displayPath)
         invoke.resolve(ret)
+    }
+
+    /** The Downloads entry with this name in this folder, if one exists. */
+    private fun findDownload(resolver: android.content.ContentResolver, name: String, relativePath: String): Uri? {
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads._ID),
+            selection,
+            arrayOf(name, relativePath),
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) return android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+        }
+        return null
     }
 
     /**

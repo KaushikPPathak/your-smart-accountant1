@@ -178,7 +178,10 @@ export async function saveToDownloadsAndroid(opts: {
   filePath: string;
   fileName: string;
   mime: string;
+  /** Sub-folder under Download. Empty saves into Download itself. */
   folder: string;
+  /** Replace the copy this app saved earlier under the same name. */
+  overwrite?: boolean;
 }): Promise<{ ok: boolean; displayPath?: string; error?: string }> {
   if (!isAndroidTauri()) return { ok: false, error: "Needs the Android app." };
   try {
@@ -188,6 +191,7 @@ export async function saveToDownloadsAndroid(opts: {
       fileName: opts.fileName,
       mime: opts.mime,
       folder: opts.folder,
+      overwrite: opts.overwrite ?? false,
     });
     return { ok: true, displayPath: res?.displayPath };
   } catch (err) {

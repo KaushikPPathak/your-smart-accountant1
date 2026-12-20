@@ -145,6 +145,7 @@ struct SaveToDownloadsPayload {
     file_name: String,
     mime: String,
     folder: String,
+    overwrite: bool,
 }
 
 /// Copies a file into the public Downloads folder. Resolves to { displayPath }.
@@ -155,18 +156,22 @@ async fn save_to_downloads<R: Runtime>(
     file_name: String,
     mime: String,
     folder: String,
+    overwrite: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "android")]
     {
         let handle = app.state::<ShareHandle<R>>();
         handle
             .0
-            .run_mobile_plugin::<serde_json::Value>("saveToDownloads", SaveToDownloadsPayload { file_path, file_name, mime, folder })
+            .run_mobile_plugin::<serde_json::Value>(
+                "saveToDownloads",
+                SaveToDownloadsPayload { file_path, file_name, mime, folder, overwrite: overwrite.unwrap_or(false) },
+            )
             .map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (app, file_path, file_name, mime, folder);
+        let _ = (app, file_path, file_name, mime, folder, overwrite);
         Err("save_to_downloads is only available on Android".into())
     }
 }

@@ -7,6 +7,7 @@
 
 import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
 import { phoneFySnapshot, phonePullFy } from "@/lib/phone-pairing";
+import { saveBooksCopy } from "@/lib/sync/phone-copy";
 
 const versionKey = (key: string) => `ym_pc_version:${key}`;
 
@@ -30,6 +31,9 @@ export interface PullBooksResult {
   ok: boolean;
   /** True when the phone's books for this company were updated. */
   changed: boolean;
+  /** Set when the copy in Downloads was written; `copyError` when it could not be. */
+  copiedTo?: string;
+  copyError?: string;
   /** True when the phone already holds cloud data for this company, so PC data was kept aside. */
   keptCloud?: boolean;
   error?: string | null;
@@ -71,5 +75,25 @@ export async function pullBooks(companyId: string): Promise<PullBooksResult> {
     if (saved.ok && saved.json) await applyPcBooksToCache(companyId, saved.json);
   }
 
-  return { ok: true, changed: openApplied || fullApplied, keptCloud };
+  // Keep a copy in Downloads whenever the full books changed, so an uninstall does not lose them.
+  // A failed copy never fails the sync.
+  let copiedTo: string | undefined;
+  let copyError: string | undefined;
+  if (fullApplied) {
+    const saved = await phoneFySnapshot(companyId).catch(() => null);
+    let name = "Company";
+    try {
+      const parsed = saved?.json ? (JSON.parse(saved.json) as { company?: { name?: unknown } }) : null;
+      if (typeof parsed?.company?.name === "string") name = parsed.company.name;
+    } catch {
+      /* keep the default name */
+    }
+    const copy: { ok: boolean; displayPath?: string; error?: string } = await saveBooksCopy(companyId, name).catch(
+      (e: unknown) => ({ ok: false, error: String(e) }),
+    );
+    if (copy.ok) copiedTo = copy.displayPath;
+    else copyError = copy.error ?? "SAVE_FAILED";
+  }
+
+  return { ok: true, changed: openApplied || fullApplied, keptCloud, copiedTo, copyError };
 }
