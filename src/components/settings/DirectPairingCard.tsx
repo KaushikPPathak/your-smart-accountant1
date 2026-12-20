@@ -66,6 +66,26 @@ export function DirectPairingCard() {
     }
   }
 
+  // Only the latest fetch per phone, newest first: the list shows what each phone has now.
+  const latestFetches = (() => {
+    const byDevice = new Map<string, PcFetchRow>();
+    for (const f of [...(fetches ?? [])].sort((a, b) => b.at - a.at)) {
+      if (!byDevice.has(f.device_id)) byDevice.set(f.device_id, f);
+    }
+    return [...byDevice.values()];
+  })();
+
+  function hideAllWithoutForm() {
+    const ids = (vouchers ?? []).filter((v) => readDirectDraft(v.payload) === null).map((v) => v.draft_id);
+    const next = [...new Set([...dismissed, ...ids])];
+    setDismissed(next);
+    try {
+      localStorage.setItem("ym_dismissed_p2p_vouchers", JSON.stringify(next));
+    } catch {
+      /* hidden for this session only */
+    }
+  }
+
   function hideVoucher(id: string) {
     const next = [...dismissed, id];
     setDismissed(next);
@@ -241,6 +261,11 @@ export function DirectPairingCard() {
           {vouchers && vouchers.length === 0 && !voucherError && (
             <p className="text-sm text-muted-foreground">None yet.</p>
           )}
+          {vouchers && vouchers.some((v) => !dismissed.includes(v.draft_id) && readDirectDraft(v.payload) === null) && (
+            <Button variant="outline" size="sm" onClick={hideAllWithoutForm}>
+              Hide all that cannot be posted
+            </Button>
+          )}
           {vouchers?.filter((v) => !dismissed.includes(v.draft_id)).map((v) => {
             const postable = readDirectDraft(v.payload) !== null;
             return (
@@ -265,8 +290,8 @@ export function DirectPairingCard() {
             <Button variant="ghost" size="sm" onClick={loadFetches}>Refresh</Button>
           </div>
           {fetches && fetches.length === 0 && <p className="text-sm text-muted-foreground">No phone has fetched books yet.</p>}
-          {fetches?.map((f, i) => (
-            <div key={`${f.at}-${i}`} className="rounded-md border p-2 text-sm">
+          {latestFetches.map((f) => (
+            <div key={f.device_id} className="rounded-md border p-2 text-sm">
               <p>{f.device_name || "Phone"} · {companyName(f.company_id)}</p>
               <p className="text-xs text-muted-foreground">
                 {new Date(f.at).toLocaleString("en-IN")} · phone {f.device_id.slice(0, 8)}
