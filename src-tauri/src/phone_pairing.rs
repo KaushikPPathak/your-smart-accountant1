@@ -231,18 +231,22 @@ pub async fn phone_list_pc_companies(app: AppHandle) -> PcCompaniesReply {
 #[derive(serde::Serialize)]
 pub struct PullStatus {
     pub ok: bool,
-    /// Size of the snapshot saved on the phone, in bytes.
+    /// Size of the snapshot saved on the phone, in bytes (0 when unchanged).
     pub bytes: usize,
+    /// True when the PC has nothing newer than `have`; the phone keeps what it has.
+    pub unchanged: bool,
+    /// The version of the file now saved on the phone, to send as `have` next time.
+    pub version: Option<String>,
     pub error: Option<String>,
 }
 
 fn pull_error(code: &str) -> PullStatus {
-    PullStatus { ok: false, bytes: 0, error: Some(code.into()) }
+    PullStatus { ok: false, bytes: 0, unchanged: false, version: None, error: Some(code.into()) }
 }
 
 /// Ask the paired PC for one company's books and save them on the phone. The PC must have its app open.
 #[tauri::command]
-pub async fn phone_pull_fy(app: AppHandle, company_id: String, device_label: String) -> PullStatus {
+pub async fn phone_pull_fy(app: AppHandle, company_id: String, device_label: String, have: Option<String>) -> PullStatus {
     use sync_core::identity::Peers;
     use sync_core::phone_outbox::sync_address_for;
     use sync_core::transport::PhoneClient;
@@ -266,8 +270,11 @@ pub async fn phone_pull_fy(app: AppHandle, company_id: String, device_label: Str
     let Some(name) = sync_core::transport::snapshot_file_name(&company_id) else {
         return pull_error("BAD_COMPANY");
     };
-    let bytes = match client.pull_snapshot(addr, &pc.device_id, &company_id, &device_label).await {
-        Ok(b) => b,
+    let (bytes, version) = match client.pull_snapshot(addr, &pc.device_id, &company_id, &device_label, have.as_deref()).await {
+        Ok(sync_core::transport::PullReply::Snapshot { bytes, version }) => (bytes, version),
+        Ok(sync_core::transport::PullReply::Unchanged) => {
+            return PullStatus { ok: true, bytes: 0, unchanged: true, version: have, error: None };
+        }
         Err(sync_core::transport::TransportError::Refused(code)) => return pull_error(&code),
         Err(_) => return pull_error("NETWORK_UNAVAILABLE"),
     };
@@ -281,7 +288,7 @@ pub async fn phone_pull_fy(app: AppHandle, company_id: String, device_label: Str
         .and_then(|_| std::fs::write(&tmp, &bytes))
         .and_then(|_| std::fs::rename(&tmp, dir.join(&name)));
     match saved {
-        Ok(()) => PullStatus { ok: true, bytes: bytes.len(), error: None },
+        Ok(()) => PullStatus { ok: true, bytes: bytes.len(), unchanged: false, version: Some(version), error: None },
         Err(_) => pull_error("SAVE_FAILED"),
     }
 }

@@ -59,6 +59,8 @@ pub async fn phone_sync_now(_app: AppHandle) -> SyncStatus {
 pub struct PullStatus {
     pub ok: bool,
     pub bytes: usize,
+    pub unchanged: bool,
+    pub version: Option<String>,
     pub error: Option<String>,
 }
 
@@ -112,6 +114,6 @@ pub async fn phone_list_pc_companies(_app: AppHandle) -> PcCompaniesReply {
 }
 
 #[tauri::command]
-pub async fn phone_pull_fy(_app: AppHandle, _company_id: String, _device_label: String) -> PullStatus {
-    PullStatus { ok: false, bytes: 0, error: Some("NOT_AVAILABLE".into()) }
+pub async fn phone_pull_fy(_app: AppHandle, _company_id: String, _device_label: String, _have: Option<String>) -> PullStatus {
+    PullStatus { ok: false, bytes: 0, unchanged: false, version: None, error: Some("NOT_AVAILABLE".into()) }
 }

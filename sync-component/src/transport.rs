@@ -146,7 +146,11 @@ async fn handle_request(ctx: &Arc<PcContext>, peer: &str, bytes: &[u8]) -> Vec<u
                         Some(Value::Text(d)) => d.clone(),
                         _ => String::new(),
                     };
-                    pull_reply(ctx, &company, peer, &label).await
+                    let have = match protocol::field(&m, "have") {
+                        Some(Value::Text(h)) => Some(h.clone()),
+                        _ => None,
+                    };
+                    pull_reply(ctx, &company, peer, &label, have.as_deref()).await
                 }
                 _ => error_reply("WIRE"),
             };
@@ -228,7 +232,7 @@ pub const VOUCHER_STATUS: &str = "voucher-status.txt";
 
 /// The snapshot file for one company as the reply to a pull. Refused if missing,
 /// not a valid company id, or too large to send in one message.
-async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str) -> Vec<u8> {
+async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str, have: Option<&str>) -> Vec<u8> {
     let Some(dir) = ctx.snapshot.clone() else {
         return error_reply("NO_SNAPSHOT");
     };
@@ -237,12 +241,21 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str
     };
     let path = dir.join(name);
     let log_dir = dir.clone();
-    let (peer, company_id, label) = (peer.to_string(), company.to_string(), label.to_string());
+    // The open-year file is "<company>-current"; the log shows the company itself.
+    let company_id = company.strip_suffix("-current").unwrap_or(company).to_string();
+    let (peer, label) = (peer.to_string(), label.to_string());
+    let have = have.map(str::to_string);
     match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
         Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
+            let version = sync_core::transport::snapshot_version(&bytes);
+            if have.as_deref() == Some(version.as_str()) {
+                // The phone already has this exact file; nothing to send, nothing to log.
+                return cbor::encode(&map(vec![("unchanged", Value::Text(version))])).expect("unchanged reply encodable");
+            }
             // Recorded for the PC screen. A failure to log never blocks the phone.
             let _ = tokio::task::spawn_blocking(move || record_fetch(&log_dir, &peer, &company_id, &label)).await;
-            cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes))])).expect("snapshot reply encodable")
+            cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes)), ("version", Value::Text(version))]))
+                .expect("snapshot reply encodable")
         }
         Ok(Ok(_)) => error_reply("TOO_LARGE"),
         _ => error_reply("NO_SNAPSHOT"),

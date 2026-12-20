@@ -193,22 +193,41 @@ async fn paired_phone_pulls_one_companys_snapshot() {
     let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
 
     // No snapshot for this company yet: the PC refuses, and the phone sees the reason.
-    match client.pull_snapshot(addr, &pc.device_id, "co-a", "Test phone").await {
+    match client.pull_snapshot(addr, &pc.device_id, "co-a", "Test phone", None).await {
         Err(TransportError::Refused(r)) => assert_eq!(r, "NO_SNAPSHOT"),
         other => panic!("expected NO_SNAPSHOT, got {other:?}"),
     }
     // A company id that is not a safe file name is refused.
-    match client.pull_snapshot(addr, &pc.device_id, "../secret", "Test phone").await {
+    match client.pull_snapshot(addr, &pc.device_id, "../secret", "Test phone", None).await {
         Err(TransportError::Refused(r)) => assert_eq!(r, "BAD_COMPANY"),
         other => panic!("expected BAD_COMPANY, got {other:?}"),
     }
 
     std::fs::write(dir.join("fy-snapshot-co-a.json"), b"{\"company\":\"A\"}").unwrap();
     std::fs::write(dir.join("fy-snapshot-co-b.json"), b"{\"company\":\"B\"}").unwrap();
-    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-a", "LG-K41S").await.unwrap();
+    let first = client.pull_snapshot(addr, &pc.device_id, "co-a", "LG-K41S", None).await.unwrap();
+    let (bytes, version) = match first {
+        sync_core::transport::PullReply::Snapshot { bytes, version } => (bytes, version),
+        other => panic!("expected the file, got {other:?}"),
+    };
     assert_eq!(bytes, b"{\"company\":\"A\"}");
-    let bytes = client.pull_snapshot(addr, &pc.device_id, "co-b", "LG-K41S").await.unwrap();
-    assert_eq!(bytes, b"{\"company\":\"B\"}");
+    assert_eq!(version, sync_core::transport::snapshot_version(&bytes));
+    // Asking again with that version: the PC says nothing has changed.
+    match client.pull_snapshot(addr, &pc.device_id, "co-a", "LG-K41S", Some(&version)).await.unwrap() {
+        sync_core::transport::PullReply::Unchanged => {}
+        other => panic!("expected Unchanged, got {other:?}"),
+    }
+    // Once the PC's file changes, the same version is no longer current.
+    std::fs::write(dir.join("fy-snapshot-co-a.json"), b"{\"company\":\"A2\"}").unwrap();
+    match client.pull_snapshot(addr, &pc.device_id, "co-a", "LG-K41S", Some(&version)).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, .. } => assert_eq!(bytes, b"{\"company\":\"A2\"}"),
+        other => panic!("expected the new file, got {other:?}"),
+    }
+    let second = client.pull_snapshot(addr, &pc.device_id, "co-b", "LG-K41S", None).await.unwrap();
+    match second {
+        sync_core::transport::PullReply::Snapshot { bytes, .. } => assert_eq!(bytes, b"{\"company\":\"B\"}"),
+        other => panic!("expected the file, got {other:?}"),
+    }
     // Both fetches are in the log with the phone's name.
     let log = std::fs::read_to_string(dir.join(sync_component::transport::FETCH_LOG)).unwrap();
     assert!(log.contains("co-a") && log.contains("co-b") && log.contains("LG-K41S"));

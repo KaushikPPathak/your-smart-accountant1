@@ -13,18 +13,16 @@ import { describePairProblem, isInProgress, needsDecision, type PcPairReply } fr
 import { scanPcQrCode } from "@/lib/phone-scan";
 import { useCompany } from "@/lib/company-context";
 import { ensurePhoneCompany } from "@/lib/sync/phone-company";
-import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
+import { pullBooks } from "@/lib/sync/pull-books";
 import { getBoundCompany, setBoundCompany, splitPcQr } from "@/lib/phone-bound-company";
 import {
   describeAddressProblem,
   describeSyncProblem,
-  phoneFySnapshot,
   phoneListPcCompanies,
   phonePairCancel,
   phonePairDecide,
   phonePairStart,
   phonePairStatus,
-  phonePullFy,
   type PcCompany,
 } from "@/lib/phone-pairing";
 
@@ -110,12 +108,10 @@ export function PhoneDirectPairFlow() {
     setCompanyNote(null);
     try {
       await ensurePhoneCompany(c.id, c.name);
-      const pull = await phonePullFy(c.id);
+      const pull = await pullBooks(c.id);
       if (!pull.ok) {
         setCompanyNote(`${c.name} is on this phone, but its books are not here yet: ${describeSyncProblem(pull.error)}`);
       } else {
-        const saved = await phoneFySnapshot(c.id);
-        if (saved.ok && saved.json) await applyPcBooksToCache(c.id, saved.json);
         setCompanyNote(`${c.name} added to this phone with the PC's books.`);
       }
       await refresh();

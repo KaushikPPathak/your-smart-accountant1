@@ -19,6 +19,20 @@ use std::net::SocketAddr;
 
 pub const ALPN: &[u8] = b"acct-sync/2";
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// What the phone got back from a pull: the new file, or "nothing changed since `have`".
+#[derive(Debug)]
+pub enum PullReply {
+    Snapshot { bytes: Vec<u8>, version: String },
+    Unchanged,
+}
+
+/// The version of a snapshot file: its SHA-256 in lower-case hex. The PC and the phone
+/// both compute it from the same bytes, so the phone can ask "anything new since this?".
+pub fn snapshot_version(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
+}
 /// UDP port the PC listens on for synced messages.
 pub const SYNC_PORT: u16 = 47470;
 
@@ -132,14 +146,18 @@ impl PhoneClient {
         pc_device_id: &str,
         company_id: &str,
         device_label: &str,
-    ) -> Result<Vec<u8>, TransportError> {
+        have: Option<&str>,
+    ) -> Result<PullReply, TransportError> {
         let conn = self.connect_pc(addr, pc_device_id).await?;
-        let request = cbor::encode(&map(vec![
+        let mut fields = vec![
             ("req", Value::Text("fy_pull".into())),
             ("company", Value::Text(company_id.into())),
             ("device", Value::Text(device_label.into())),
-        ]))
-        .map_err(|_| TransportError::BadReceipt("ENCODE"))?;
+        ];
+        if let Some(h) = have {
+            fields.push(("have", Value::Text(h.into())));
+        }
+        let request = cbor::encode(&map(fields)).map_err(|_| TransportError::BadReceipt("ENCODE"))?;
         let (mut send, mut recv) = conn.open_bi().await.map_err(io_err)?;
         send.write_all(&request).await.map_err(io_err)?;
         send.finish().map_err(io_err)?;
@@ -153,7 +171,15 @@ impl PhoneClient {
         if let Some(Value::Text(reason)) = protocol::field(&m, "error") {
             return Err(TransportError::Refused(reason.clone()));
         }
-        protocol::bytes_field(&m, "snapshot").map_err(|_| TransportError::BadReceipt("WIRE"))
+        if let Some(Value::Text(_)) = protocol::field(&m, "unchanged") {
+            return Ok(PullReply::Unchanged);
+        }
+        let bytes = protocol::bytes_field(&m, "snapshot").map_err(|_| TransportError::BadReceipt("WIRE"))?;
+        let version = match protocol::field(&m, "version") {
+            Some(Value::Text(v)) => v.clone(),
+            _ => snapshot_version(&bytes),
+        };
+        Ok(PullReply::Snapshot { bytes, version })
     }
 
     /// Ask the PC what it has done with these vouchers. Returns one line per voucher:

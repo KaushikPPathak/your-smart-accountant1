@@ -9,9 +9,9 @@ import { isAndroidRuntime } from "@/lib/native-bridge";
 import { PcDataView } from "@/components/settings/PcDataView";
 import { PhoneDirectPairFlow } from "@/components/settings/PhoneDirectPairFlow";
 import { useCompany } from "@/lib/company-context";
-import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
+import { pullBooks } from "@/lib/sync/pull-books";
 import { VoucherStatusList, rememberTestVoucher } from "@/components/settings/VoucherStatusList";
-import { describeSyncProblem, phoneFySnapshot, phonePullFy, phoneQueueVoucher, phoneSyncNow } from "@/lib/phone-pairing";
+import { describeSyncProblem, phoneQueueVoucher, phoneSyncNow } from "@/lib/phone-pairing";
 
 export function PhoneDirectPairingCard() {
   const [syncBusy, setSyncBusy] = useState(false);
@@ -52,21 +52,15 @@ export function PhoneDirectPairingCard() {
       const sent = r.ok
         ? `Sent ${r.sent}, still waiting ${r.pending}${r.stopped ? ` (stopped: ${r.stopped})` : ""}.`
         : describeSyncProblem(r.error);
-      const pull = activeCompanyId ? await phonePullFy(activeCompanyId) : { ok: false, bytes: 0, error: "NO_COMPANY" };
-      let got = pull.ok
-        ? `PC data received (${Math.round(pull.bytes / 1024)} KB).`
-        : describeSyncProblem(pull.error);
-      if (pull.ok && activeCompanyId) {
-        const saved = await phoneFySnapshot(activeCompanyId);
-        if (saved.ok && saved.json) {
-          const applied = await applyPcBooksToCache(activeCompanyId, saved.json);
-          got += applied.applied
-            ? " Books updated on this phone."
-            : " This phone already has cloud data for this company, so the PC copy was kept separately.";
-        }
-      }
+      const pull = activeCompanyId
+        ? await pullBooks(activeCompanyId)
+        : { ok: false, changed: false, error: "NO_COMPANY" as string | null };
+      let got: string;
+      if (!pull.ok) got = describeSyncProblem(pull.error);
+      else if (pull.keptCloud) got = " This phone already has cloud data for this company, so the PC copy was kept separately.";
+      else got = pull.changed ? " PC data updated on this phone." : " PC data is already up to date.";
       setSyncNote(`${sent} ${got}`);
-      if (pull.ok) setPcDataVersion((v) => v + 1);
+      if (pull.ok && pull.changed) setPcDataVersion((v) => v + 1);
     } catch {
       setSyncNote("Sync could not run.");
     } finally {

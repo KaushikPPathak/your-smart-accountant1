@@ -87,21 +87,43 @@ export async function buildFySnapshot(
 }
 
 const lastPublished = new Map<string, number>();
+const lastDigest = new Map<string, string>();
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 /**
- * Write the file for the sync service, at most once per FY_PUBLISH_EVERY_MS per company.
- * Desktop app only.
+ * Write one file for the sync service, but only when its data changed. `exported_at`
+ * is left out of the comparison, so an unchanged company does not look new to phones.
+ */
+async function publishOne(key: string, snap: Record<string, unknown>): Promise<boolean> {
+  const { exported_at: _exportedAt, ...body } = snap;
+  const digest = await sha256Hex(JSON.stringify(body));
+  if (lastDigest.get(key) === digest) return false;
+  const { invoke } = await import("@tauri-apps/api/core");
+  const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_fy_snapshot", {
+    companyId: key,
+    json: JSON.stringify(snap),
+  });
+  if (!r.ok) throw new Error(r.error ?? "SAVE_FAILED");
+  lastDigest.set(key, digest);
+  return true;
+}
+
+/**
+ * Write the files for the sync service, at most once per FY_PUBLISH_EVERY_MS per company:
+ * the whole company ("<id>") and the open financial year only ("<id>-current"), which a
+ * phone fetches first. Desktop app only.
  */
 export async function publishFySnapshot(companyId: string, now = Date.now()): Promise<boolean> {
   const last = lastPublished.get(companyId);
   if (last !== undefined && now - last < FY_PUBLISH_EVERY_MS) return false;
-  const snap = await buildFySnapshot(companyId);
-  const { invoke } = await import("@tauri-apps/api/core");
-  const r = await invoke<{ ok: boolean; error?: string | null }>("pc_publish_fy_snapshot", {
-    companyId,
-    json: JSON.stringify(snap),
-  });
-  if (!r.ok) throw new Error(r.error ?? "SAVE_FAILED");
+  const full = await buildFySnapshot(companyId);
+  const open = await buildFySnapshot(companyId, [fyYearsFor(new Date())[1]]);
+  const wrote = await publishOne(companyId, full);
+  await publishOne(`${companyId}-current`, open);
   lastPublished.set(companyId, now);
-  return true;
+  return wrote;
 }

@@ -52,8 +52,12 @@ export async function phoneSyncNow(): Promise<PhoneSyncStatus> {
 
 export interface PhonePullStatus {
   ok: boolean;
-  /** Size of the saved PC data, in bytes. */
+  /** Size of the saved PC data, in bytes (0 when unchanged). */
   bytes: number;
+  /** True when the PC has nothing newer than the version the phone sent. */
+  unchanged?: boolean;
+  /** Version of the file now saved on the phone. */
+  version?: string | null;
   error?: string | null;
 }
 
@@ -107,9 +111,13 @@ export function phoneDeviceLabel(): string {
   return name ? name.slice(0, 40) : "Android phone";
 }
 
-export async function phonePullFy(companyId: string): Promise<PhonePullStatus> {
+export async function phonePullFy(companyId: string, have?: string | null): Promise<PhonePullStatus> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<PhonePullStatus>("phone_pull_fy", { companyId, deviceLabel: phoneDeviceLabel() });
+  return invoke<PhonePullStatus>("phone_pull_fy", {
+    companyId,
+    deviceLabel: phoneDeviceLabel(),
+    have: have ?? null,
+  });
 }
 
 export interface PhoneFySnapshotReply {
