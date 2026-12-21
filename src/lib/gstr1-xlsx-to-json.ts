@@ -72,6 +72,67 @@ const dtFmt = (v: unknown): string => {
   return String(v).trim();
 };
 
+/** Sheet names match ignoring case and spaces, so "hsn (b2b)" and "hsn(b2b)" are the same sheet. */
+const sheetKey = (name: string) => name.toLowerCase().replace(/\s+/g, "");
+
+/** Rows of every workbook sheet whose name matches one of `names`, plus the sheet names found. */
+const readRowsFromSheets = (
+  wb: SpreadsheetBook,
+  names: string[],
+): { rows: unknown[][]; found: string[] } => {
+  const wanted = new Set(names.map(sheetKey));
+  const found: string[] = [];
+  const rows: unknown[][] = [];
+  for (const actual of wb.SheetNames) {
+    if (!wanted.has(sheetKey(actual))) continue;
+    found.push(actual);
+    rows.push(...readRows(wb, actual));
+  }
+  return { rows, found };
+};
+
+/**
+ * HSN rows in the template's order: hsn, desc, uqc, qty, total value, rate, taxable, iamt, camt, samt, csamt.
+ * Columns are found by their header names, because workbooks differ in whether Rate or Taxable Value comes first.
+ * A sheet without a recognised header is read in the template's fixed positions.
+ */
+const hsnRowsInTemplateOrder = (wb: SpreadsheetBook, sheetName: string): unknown[][] | null => {
+  const actual = wb.SheetNames.find((n) => sheetKey(n) === sheetKey(sheetName));
+  if (!actual) return null;
+  const raw = sheetRows(wb.Sheets[actual], { defval: null, blankrows: false }) as unknown[][];
+  const headerIndex = raw.findIndex((row) => {
+    const cells = row.map((c) => String(c ?? "").trim().toLowerCase());
+    return cells.includes("hsn") && cells.some((c) => c.includes("taxable")) && cells.includes("rate");
+  });
+  if (headerIndex < 0) return readRows(wb, actual);
+  const cells = raw[headerIndex].map((c) => String(c ?? "").trim().toLowerCase());
+  const at = (test: (c: string) => boolean): number | null => {
+    const i = cells.findIndex(test);
+    return i >= 0 ? i : null;
+  };
+  const col = {
+    hsn: at((c) => c === "hsn"),
+    desc: at((c) => c.startsWith("description")),
+    uqc: at((c) => c === "uqc"),
+    qty: at((c) => c.includes("quantity")),
+    total: at((c) => c.startsWith("total value")),
+    rate: at((c) => c === "rate"),
+    txval: at((c) => c.includes("taxable")),
+    iamt: at((c) => c.startsWith("integrated")),
+    camt: at((c) => c.startsWith("central")),
+    samt: at((c) => c.startsWith("state")),
+    csamt: at((c) => c.startsWith("cess")),
+  };
+  const pick = (row: unknown[], i: number | null) => (i == null ? null : row[i] ?? null);
+  return raw
+    .slice(headerIndex + 1)
+    .map((row) => [
+      pick(row, col.hsn), pick(row, col.desc), pick(row, col.uqc), pick(row, col.qty), pick(row, col.total),
+      pick(row, col.rate), pick(row, col.txval), pick(row, col.iamt), pick(row, col.camt), pick(row, col.samt), pick(row, col.csamt),
+    ])
+    .filter((row) => row.some((c) => !isBlank(c)));
+};
+
 const isBlank = (v: unknown) =>
   v === null || v === undefined || (typeof v === "string" && !v.trim());
 
@@ -126,7 +187,11 @@ export async function convertGstr1Xlsx(
 
   // ---- B2B / SEZ / DE ----
   const b2bMap = new Map<string, Map<string, any>>();
-  for (const r of readRows(wb, "b2b,sez,de")) {
+  const b2bSheets = readRowsFromSheets(wb, ["b2b,sez,de", "b2b", "sez", "de"]);
+  if (b2bSheets.found.length === 0) {
+    warnings.push('No B2B sheet found (expected "b2b" or "b2b,sez,de"), so B2B invoices are empty.');
+  }
+  for (const r of b2bSheets.rows) {
     const [ctinRaw, , inumRaw, idt, val, pos, rchrg, , itype, , rate, txval, cess] = r;
     if (isBlank(ctinRaw) || isBlank(inumRaw)) continue;
     const ctin = String(ctinRaw).trim();
@@ -168,10 +233,28 @@ export async function convertGstr1Xlsx(
     ctin,
     inv: Array.from(invs.values()),
   }));
+  // An invoice's value should equal its taxable value plus tax; flag the ones that do not.
+  const valueMismatch = b2b
+    .flatMap((c) => c.inv)
+    .filter((inv: any) => {
+      const expected = (inv.itms as any[]).reduce((sum, i) => {
+        const d = i.itm_det;
+        return sum + d.txval + d.iamt + d.camt + d.samt + d.csamt;
+      }, 0);
+      return Math.abs(expected - inv.val) > 1;
+    });
+  if (valueMismatch.length) {
+    const sample = valueMismatch.slice(0, 3).map((inv: any) => inv.inum).join(", ");
+    warnings.push(
+      `${valueMismatch.length} B2B invoice(s) have an invoice value that differs from taxable value plus tax by more than ₹1 (e.g. ${sample}). Check them in the Excel before uploading.`,
+    );
+  }
 
   // ---- B2CS ----
   const b2cs: any[] = [];
-  for (const r of readRows(wb, "b2cs")) {
+  const b2csSheets = readRowsFromSheets(wb, ["b2cs"]);
+  if (b2csSheets.found.length === 0) warnings.push('No "b2cs" sheet found, so B2CS is empty.');
+  for (const r of b2csSheets.rows) {
     const [typ, pos, , rate, txval, cess, ecom] = r;
     if (isBlank(rate) && isBlank(txval)) continue;
     const posC = posCode(pos);
@@ -200,7 +283,11 @@ export async function convertGstr1Xlsx(
     ["hsn(b2b)", "hsn_b2b"],
     ["hsn(b2c)", "hsn_b2c"],
   ] as const) {
-    for (const r of readRows(wb, sheet)) {
+    const hsnRows = hsnRowsInTemplateOrder(wb, sheet);
+    if (!hsnRows) {
+      warnings.push(`No "${sheet}" sheet found, so that HSN section is empty.`);
+    }
+    for (const r of hsnRows ?? []) {
       const [hsn, desc, uqc, qty, , rate, txval, iamt, camt, samt, csamt] = r;
       if (isBlank(hsn)) continue;
       const raw = String(hsn).trim();
@@ -236,7 +323,9 @@ export async function convertGstr1Xlsx(
   }
   // ---- NIL / Exempt / Non-GST ----
   const nilRows: any[] = [];
-  for (const r of readRows(wb, "exemp")) {
+  const exempSheets = readRowsFromSheets(wb, ["exemp"]);
+  if (exempSheets.found.length === 0) warnings.push('No "exemp" sheet found, so nil and exempt supplies are empty.');
+  for (const r of exempSheets.rows) {
     const [desc, nil, exp, ngs] = r;
     if (isBlank(desc)) continue;
     const key = NIL_MAP[String(desc).trim()] ?? nilSupplyType(String(desc));
