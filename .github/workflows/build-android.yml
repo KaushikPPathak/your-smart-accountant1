@@ -160,6 +160,18 @@ jobs:
             fi
           fi
 
+      - name: Check allowBackup in the packaged manifest
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > /tmp/manifest-tree.txt
+          grep -n "allowBackup" /tmp/manifest-tree.txt || { echo "::error::allowBackup missing from the packaged manifest"; exit 1; }
+          if grep -q "allowBackup.*=(type 0x12)0xffffffff" /tmp/manifest-tree.txt; then
+            echo "::error::allowBackup is true in the packaged manifest"; exit 1
+          fi
+          echo "allowBackup check passed"
+
       - name: Read app version
         id: ver
         run: |
