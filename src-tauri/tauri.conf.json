@@ -50,7 +50,7 @@
   },
   "plugins": {
     "shell": {
-      "open": ".*"
+      "open": "^https?://"
     },
     "sql": {
       "preload": []
