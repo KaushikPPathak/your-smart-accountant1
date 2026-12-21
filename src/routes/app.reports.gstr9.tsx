@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { isGstnGstr2b, readGstnGstr2b } from "@/lib/gstr2b-gstn";
+import { combineGstr1Months, gstr1MonthInFy, gstr1MonthsSorted, isGstnGstr1, readGstnGstr1Month } from "@/lib/gstr1-gstn";
 import { PhoneReportHeading } from "@/components/reports/PhoneReportHeading";
 import { printOrViewOnPhone } from "@/components/reports/ReportViewer";
 import { isAndroidTauri } from "@/lib/native-bridge";
@@ -58,6 +59,7 @@ import {
   emptyTaxAmount,
   getGstr9InputStatus,
   type Gstr9InputMetadata,
+  type Gstr1MonthInput,
   type Gstr9InputRecord,
   type Gstr9InputSource,
   type Gstr9Table4,
@@ -2795,6 +2797,9 @@ function Gstr1InputPanel({
 }) {
   const existingGstr1 = existing?.gstr1;
   const [tab, setTab] = useState<"MANUAL" | "JSON" | "EXCEL">("MANUAL");
+  const [months, setMonths] = useState<Record<string, Gstr1MonthInput>>(
+    () => existing?.gstr1Months ?? {},
+  );
   const [table4, setTable4] = useState<Gstr9Table4>(
     () => existingGstr1 ? cloneTable4(existingGstr1.table4) : emptyGstr9Table4(),
   );
@@ -2844,6 +2849,7 @@ function Gstr1InputPanel({
           financialYear,
         }),
         gstr1: { table4, table5, metadata },
+        ...(Object.keys(months).length ? { gstr1Months: months } : {}),
       };
       await saveGstr9InputRecord(record);
       onSaved(record);
@@ -2859,6 +2865,27 @@ function Gstr1InputPanel({
     try {
       const text = await file.text();
       const parsed = parseGstJson(text);
+      if (isGstnGstr1(parsed)) {
+        // A GST portal file is one month: replace only that month and keep the others.
+        const month = readGstnGstr1Month(parsed);
+        if (!gstr1MonthInFy(month.fp, financialYear)) {
+          throw new Error(`This GSTR-1 is for ${month.monthLabel}, which is not in FY ${financialYear}. Nothing was loaded.`);
+        }
+        const nextMonths = { ...months, [month.fp]: month };
+        const totals = combineGstr1Months(nextMonths);
+        setMonths(nextMonths);
+        setTable4(totals.table4);
+        setTable5(totals.table5);
+        setSourceName("GST portal GSTR-1");
+        setSourceReference(`GST portal GSTR-1 · ${month.gstin} · ${month.fp}`);
+        setTab("JSON");
+        setMessage(
+          `GSTR-1 for ${month.monthLabel} loaded (${month.b2bInvoiceCount} B2B invoices, ${month.creditNoteCount} credit notes).` +
+            (month.warnings.length ? ` ${month.warnings.join(" ")}` : "") +
+            " Review the figures, then click Save imported GSTR-1.",
+        );
+        return;
+      }
       refuseUnknownLayout(parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}, ["gstr1", "table4", "table5"], "GSTR-1");
       const imported = normaliseGstr1Import(parsed);
       setTable4(imported.table4);
@@ -2959,6 +2986,17 @@ function Gstr1InputPanel({
               <Upload className="mr-1 h-4 w-4" /> Import Excel
             </Button>
           </div>
+
+          {tab === "JSON" && (
+            <div className="mb-4 rounded-md border border-dashed p-4">
+              <div className="text-sm font-medium">GST portal GSTR-1 months loaded</div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {gstr1MonthsSorted(months).length
+                  ? gstr1MonthsSorted(months).map((m) => m.monthLabel).join(", ")
+                  : "None yet. Each GSTN GSTR-1 file covers one month; load every month of the year."}
+              </p>
+            </div>
+          )}
 
           {tab === "JSON" && (
             <div className="mb-4 rounded-md border border-dashed p-4">

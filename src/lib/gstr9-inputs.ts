@@ -199,6 +199,21 @@ export interface Gstr9PurchaseRegisterSource {
   };
 }
 
+/** One GSTN GSTR-1 month. Table 4 and 5 for the year are the sum of these. */
+export interface Gstr1MonthInput {
+  /** MMYYYY return period from the file, e.g. "032026". */
+  fp: string;
+  /** Month label, e.g. "March 2026". */
+  monthLabel: string;
+  gstin: string;
+  table4: Gstr9Table4;
+  table5: Gstr9Table5;
+  b2bInvoiceCount: number;
+  creditNoteCount: number;
+  warnings: string[];
+  importedAt: string;
+}
+
 export interface Gstr9InputRecord {
   id: string;
   companyId: string;
@@ -212,6 +227,9 @@ export interface Gstr9InputRecord {
     table5: Gstr9Table5;
     metadata: Gstr9InputMetadata;
   };
+
+  /** GSTN GSTR-1 monthly files, keyed by MMYYYY return period. */
+  gstr1Months?: Record<string, Gstr1MonthInput>;
 
   gstr3b?: {
     periods: Gstr9Gstr3bPeriod[];
