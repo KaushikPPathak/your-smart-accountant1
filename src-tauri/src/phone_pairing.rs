@@ -6,22 +6,59 @@ use std::sync::Mutex;
 use sync_core::identity::Identity;
 use sync_core::keystore::KeyProtector;
 use sync_core::phone_pairing::{PhonePairing, Snapshot};
+use sync_core::service_identity::{load_identity, upgrade_identity_protection};
 use sync_ipc::pairing_cmd::PairReply;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_secure_key::{unwrap_bytes, wrap_bytes};
 
 #[derive(Default)]
 pub struct PhoneState(Mutex<Option<PhonePairing>>);
 
-/// Stores the phone's key unwrapped, in the app's private storage. This is a known
-/// gap: it should move to the Android Keystore before release.
-struct AppPrivateKey;
+/// What the last load of the phone identity found. Only our own messages go here.
+#[derive(Default, Clone)]
+struct IdentityState {
+    protected: bool,
+    note: Option<String>,
+}
 
-impl KeyProtector for AppPrivateKey {
-    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
-        Ok(plain.to_vec())
+static IDENTITY_STATE: Mutex<IdentityState> = Mutex::new(IdentityState { protected: false, note: None });
+
+fn set_identity_state(protected: bool, note: Option<String>) {
+    if let Ok(mut st) = IDENTITY_STATE.lock() {
+        *st = IdentityState { protected, note };
     }
-    fn unprotect(&self, wrapped: &[u8]) -> Result<Vec<u8>, String> {
-        Ok(wrapped.to_vec())
+}
+
+#[derive(serde::Serialize)]
+pub struct IdentityStatus {
+    pub protected: bool,
+    pub note: Option<String>,
+}
+
+/// Marks a phone key that the Android Keystore has wrapped. Keys saved before
+/// this change carry no mark; they are read as plain and wrapped on the next start.
+const WRAPPED_MARK: &[u8] = b"SAK1";
+
+/// Protects the phone's private key with the Android Keystore (see secure-key plugin).
+struct KeystoreKey {
+    app: AppHandle,
+}
+
+impl KeyProtector for KeystoreKey {
+    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+        let wrapped = wrap_bytes(&self.app, plain)?;
+        let mut out = WRAPPED_MARK.to_vec();
+        out.extend_from_slice(&wrapped);
+        Ok(out)
+    }
+    fn unprotect(&self, stored: &[u8]) -> Result<Vec<u8>, String> {
+        match stored.strip_prefix(WRAPPED_MARK) {
+            Some(wrapped) => unwrap_bytes(&self.app, wrapped),
+            None => Ok(stored.to_vec()),
+        }
+    }
+    fn is_protected(&self, stored: &[u8]) -> bool {
+        stored.starts_with(WRAPPED_MARK)
     }
 }
 
@@ -53,13 +90,41 @@ fn with_pairing<T>(app: &AppHandle, f: impl FnOnce(&PhonePairing) -> T) -> Resul
     let mut guard = state.0.lock().map_err(|_| "STORE".to_string())?;
     if guard.is_none() {
         let dir = app.path().app_data_dir().map_err(|_| "NO_DATA_FOLDER".to_string())?.join("phone-sync");
-        let identity: Identity = sync_core::service_identity::load_identity(&dir.join("identity.cbor"), &AppPrivateKey, "phone")?;
+        let path = dir.join("identity.cbor");
+        let protector = KeystoreKey { app: app.clone() };
+        let identity: Identity = match load_identity(&path, &protector, "phone") {
+            Ok(id) => id,
+            Err(e) => {
+                set_identity_state(false, Some(format!("Phone identity could not be opened: {e}")));
+                return Err(e);
+            }
+        };
+        // A plain key from an older install is protected now. If that fails, the app
+        // still runs and the upgrade is tried again on the next start.
+        match upgrade_identity_protection(&path, &protector) {
+            Ok(_) => set_identity_state(true, None),
+            Err(e) => set_identity_state(false, Some(format!("Phone key not yet protected by the Android Keystore: {e}"))),
+        }
         *guard = Some(PhonePairing::new(identity, dir.join("pc.cbor")));
     }
     match guard.as_ref() {
         Some(p) => Ok(f(p)),
         None => Err("STORE".into()),
     }
+}
+
+/// Loads the phone identity now, so an older plain key is protected at launch and
+/// any problem is recorded. Call from a blocking thread, never the UI thread.
+pub fn warm_identity(app: &AppHandle) {
+    let _ = with_pairing(app, |_| ());
+}
+
+/// Reports whether the phone key is protected, running the load (and any migration) first.
+#[tauri::command]
+pub async fn phone_identity_status(app: AppHandle) -> IdentityStatus {
+    let _ = with_pairing(&app, |_| ());
+    let st = IDENTITY_STATE.lock().map(|s| s.clone()).unwrap_or_default();
+    IdentityStatus { protected: st.protected, note: st.note }
 }
 
 #[tauri::command]

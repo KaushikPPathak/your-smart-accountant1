@@ -57,6 +57,23 @@ jobs:
       - name: Generate Android project
         run: bunx tauri android init --ci
 
+      - name: Turn off Android backup of app data
+        # The phone's pairing key and book data must not leave the phone through
+        # Google or adb backup. The Downloads copy is the user's own backup.
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          s = p.read_text(encoding="utf-8")
+          if 'android:allowBackup="' in s:
+              s = re.sub(r'android:allowBackup="[^"]*"', 'android:allowBackup="false"', s)
+          else:
+              s, n = re.subn(r"<application(\s)", r'<application android:allowBackup="false"\1', s, count=1)
+              assert n == 1, "application tag not found"
+          p.write_text(s, encoding="utf-8")
+          print("allowBackup set to false")
+          PY
+
       - name: Configure signing (only when the secrets are set)
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         env:

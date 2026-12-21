@@ -302,8 +302,13 @@ pub fn run() {
             phone_pairing::phone_sync_now,
             phone_pairing::phone_pull_fy,
             phone_pairing::phone_fy_snapshot,
+            phone_pairing::phone_identity_status,
         ])
         .setup(|app| {
+            // Load the phone identity off the UI thread, so an older plain key is
+            // protected at launch. Keystore calls must not block the UI thread.
+            let warm_handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || phone_pairing::warm_identity(&warm_handle));
             let local_data = app.path().local_data_dir()?;
             let webview_dir = local_data.join(WEBVIEW_SUBDIR);
             std::fs::create_dir_all(&webview_dir).ok();

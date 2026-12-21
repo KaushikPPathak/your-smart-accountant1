@@ -18,6 +18,7 @@ import { WebDemoLanding } from "@/components/WebDemoLanding";
 import { OfflineBanner } from "@/components/OfflineBanner";
 
 import { installCrashHandlers } from "@/lib/crash-log";
+import { checkPhoneIdentityProtection } from "@/lib/sync/phone-identity-status";
 import { installErrorRing } from "@/lib/ai/error-ring";
 import { installNativeDialogShim } from "@/lib/native-dialog-shim";
 
@@ -122,6 +123,9 @@ function LockGate({ children }: { children: React.ReactNode }) {
   const [booting, setBooting] = useState(true);
   const discoveryDone = useRef(false);
 
+  useEffect(() => {
+    void checkPhoneIdentityProtection();
+  }, []);
   useEffect(() => {
     // Phase 1: Snapshot Discovery & Auto-Restore (Desktop only)
     if (!discoveryDone.current && hasNativeStorage()) {

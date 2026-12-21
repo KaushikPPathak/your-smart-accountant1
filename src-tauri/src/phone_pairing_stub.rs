@@ -25,6 +25,19 @@ fn sync_not_available() -> SyncStatus {
     SyncStatus { ok: false, sent: 0, pending: 0, stopped: None, error: Some("NOT_AVAILABLE".into()) }
 }
 
+#[derive(serde::Serialize)]
+pub struct IdentityStatus {
+    pub protected: bool,
+    pub note: Option<String>,
+}
+
+pub fn warm_identity(_app: &AppHandle) {}
+
+#[tauri::command]
+pub async fn phone_identity_status(_app: AppHandle) -> IdentityStatus {
+    IdentityStatus { protected: false, note: Some("NOT_AVAILABLE".into()) }
+}
+
 #[tauri::command]
 pub async fn phone_pair_start(_app: AppHandle, _pc_address: String) -> PairReply {
     not_available()

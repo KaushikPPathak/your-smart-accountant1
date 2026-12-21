@@ -98,6 +98,55 @@ async fn delete_key<R: Runtime>(app: AppHandle<R>, company_id: String) -> Result
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct DataPayload {
+    data_base64: String,
+}
+
+/// Encrypts `plain` with the app's Keystore key. Android only.
+pub fn wrap_bytes<R: Runtime>(app: &AppHandle<R>, plain: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "android")]
+    {
+        use base64::Engine;
+        let handle = app.state::<SecureKeyHandle<R>>();
+        let payload = DataPayload { data_base64: base64::engine::general_purpose::STANDARD.encode(plain) };
+        let v = handle
+            .0
+            .run_mobile_plugin::<serde_json::Value>("wrapBytes", payload)
+            .map_err(|e| e.to_string())?;
+        let text = v.get("value").and_then(|x| x.as_str()).ok_or("no protected data returned")?;
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|_| "bad protected data".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, plain);
+        Err("Secure key storage on this phone is only available on Android".into())
+    }
+}
+
+/// Decrypts bytes made by `wrap_bytes`. Android only.
+pub fn unwrap_bytes<R: Runtime>(app: &AppHandle<R>, wrapped: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "android")]
+    {
+        use base64::Engine;
+        let handle = app.state::<SecureKeyHandle<R>>();
+        let payload = DataPayload { data_base64: base64::engine::general_purpose::STANDARD.encode(wrapped) };
+        let v = handle
+            .0
+            .run_mobile_plugin::<serde_json::Value>("unwrapBytes", payload)
+            .map_err(|e| e.to_string())?;
+        let text = v.get("value").and_then(|x| x.as_str()).ok_or("no data returned")?;
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|_| "bad data".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, wrapped);
+        Err("Secure key storage on this phone is only available on Android".into())
+    }
+}
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("secure-key")
         .invoke_handler(tauri::generate_handler![set_key, get_key, delete_key])

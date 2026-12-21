@@ -8,6 +8,11 @@ use std::path::Path;
 pub trait KeyProtector {
     fn protect(&self, plain: &[u8]) -> Result<Vec<u8>, String>;
     fn unprotect(&self, wrapped: &[u8]) -> Result<Vec<u8>, String>;
+    /// True when `stored` is already protected. Protectors that cannot hold
+    /// unprotected keys keep this default.
+    fn is_protected(&self, _stored: &[u8]) -> bool {
+        true
+    }
 }
 
 /// Read the wrapped key at `path`, or create a new random key and wrap it there.
