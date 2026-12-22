@@ -27,6 +27,16 @@ pub enum PullReply {
     Unchanged,
 }
 
+/// Check a downloaded snapshot against the version the PC advertised. Nothing is saved or
+/// applied unless the bytes hash to that version.
+pub fn verify_advertised_version(bytes: &[u8], advertised: &str) -> Result<(), TransportError> {
+    if snapshot_version(bytes) == advertised {
+        Ok(())
+    } else {
+        Err(TransportError::Refused("VERSION_MISMATCH".into()))
+    }
+}
+
 /// The version of a snapshot file: its SHA-256 in lower-case hex. The PC and the phone
 /// both compute it from the same bytes, so the phone can ask "anything new since this?".
 pub fn snapshot_version(bytes: &[u8]) -> String {
@@ -179,6 +189,8 @@ impl PhoneClient {
             Some(Value::Text(v)) => v.clone(),
             _ => snapshot_version(&bytes),
         };
+        // The bytes must be the generation the PC advertised before anything is saved or applied.
+        verify_advertised_version(&bytes, &version)?;
         Ok(PullReply::Snapshot { bytes, version })
     }
 

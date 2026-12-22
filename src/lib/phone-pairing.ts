@@ -145,6 +145,8 @@ export function describeSyncProblem(code?: string | null): string {
       return "This company cannot be synced. Check the company on the PC.";
     case "NO_SNAPSHOT":
       return "The PC has no data ready yet. Open the Smart Accountant app on the PC and try again.";
+    case "VERSION_MISMATCH":
+      return "The PC sent data that did not match its checksum. Nothing was saved. Try again.";
     case "SNAPSHOT_MISSING":
       return "The PC is preparing this company's data again. Try again in a few minutes.";
     case "TOO_LARGE":

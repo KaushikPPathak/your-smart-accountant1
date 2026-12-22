@@ -422,3 +422,16 @@ async fn restart_after_interrupted_publish_serves_the_last_commit() {
         other => panic!("expected v1 after restart, got {other:?}"),
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_generation_file_altered_on_disk_is_not_sent() {
+    let dir = fresh("altered");
+    let v1 = snapshot_gen::publish(&dir, "co-z", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("altered", dir.clone()).await;
+    // Same name, same length, different bytes: the PC must not send them under v1's version.
+    std::fs::write(dir.join(snapshot_gen::generation_name("co-z", &v1)), b"{\"books\":\"X1\"}").unwrap();
+    match client.pull_snapshot(addr, &pc_id, "co-z", "LG-K41S", None).await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, "NO_SNAPSHOT"),
+        other => panic!("expected the PC to refuse altered bytes, got {other:?}"),
+    }
+}
