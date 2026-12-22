@@ -74,3 +74,28 @@ fn a_bad_company_id_is_refused() {
     let d = fresh_dir("bad");
     assert!(stage(&d, "../x", b"x").is_err());
 }
+
+/// Timing only, run on demand: `cargo test --release --test generations_it -- --ignored --nocapture bench`.
+/// "Before" is what an unchanged poll cost when the PC read and hashed the whole snapshot;
+/// "after" is the pointer read the committed-generation layout uses.
+#[test]
+#[ignore]
+fn bench_unchanged_poll() {
+    use std::time::Instant;
+    let d = fresh_dir("bench");
+    let big = vec![b'x'; 20 * 1024 * 1024];
+    let v = publish(&d, "co-b", &big).unwrap();
+    let n = 50;
+    let t = Instant::now();
+    for _ in 0..n {
+        let bytes = read_generation(&d, "co-b", &v).unwrap();
+        assert_eq!(version_of(&bytes), v);
+    }
+    let before = t.elapsed() / n;
+    let t = Instant::now();
+    for _ in 0..n {
+        assert_eq!(current(&d, "co-b").unwrap().as_deref(), Some(v.as_str()));
+    }
+    let after = t.elapsed() / n;
+    println!("unchanged poll, 20 MB snapshot: before (read + hash) {before:?}, after (pointer read) {after:?}");
+}
