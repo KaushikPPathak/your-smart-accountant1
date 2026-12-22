@@ -13,7 +13,7 @@ sync-core = { path = "../sync-core" }
 sync-ipc = { path = "../sync-ipc" }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 ring = "0.17"
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher-vendored-openssl"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
