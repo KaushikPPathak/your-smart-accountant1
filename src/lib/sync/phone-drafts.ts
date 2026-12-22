@@ -366,7 +366,8 @@ export function addPhoneDraft(companyId: string, kind: DraftKind, snap: Record<s
 async function queueDirect(draft: PhoneDraft): Promise<void> {
   if (!isAndroidTauri()) return;
   try {
-    await phoneQueueVoucher(draft.id, { draft_json: JSON.stringify(toWire(draft)) });
+    // The PC inbox reads draft_id from the top level and refuses the message without it.
+    await phoneQueueVoucher(draft.id, { draft_id: draft.id, draft_json: JSON.stringify(toWire(draft)) });
     await phoneSyncNow();
   } catch {
     // Still queued on the phone if the queue saved; sent on the next sync.
