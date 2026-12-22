@@ -224,3 +224,64 @@ fn full_buffer_refuses_without_acknowledgement_and_raises_an_alert() {
     assert_eq!(s.buffered_count().unwrap(), inbox::BUFFER_MAX_MESSAGES);
     assert!(s.alerts().unwrap().iter().any(|(k, _)| k == "BUFFER_FULL"));
 }
+
+/// A message as older phones queued it: the draft ID is only inside draft_json.
+fn old_format(seq: i64, draft: &str, total: i64) -> (Envelope, Vec<u8>) {
+    let id = format!("old-{seq}-{draft}");
+    let json = format!(r#"{{"id":"{draft}","kind":"entry","snap":{{"companyId":"co-1","total":{total}}}}}"#);
+    let payload = Value::Map(vec![("draft_json".into(), Value::Text(json))]);
+    build_envelope(
+        &EnvelopeFields { msg_id: &id, msg_type: "VOUCHER", device_id: "phone-1", epoch_id: "epoch-1", seq, from_seq: seq, to_seq: seq },
+        &payload,
+        &HashSigner,
+    )
+}
+
+#[test]
+fn old_format_queued_draft_is_accepted_using_its_draft_json_id() {
+    let mut s = Store::open(&temp_db("oldfmt"), &KEY).unwrap();
+    let (e, sig) = old_format(1, "draft-old-1", 500);
+    let r = recv(&mut s, &e, &sig, T0);
+    assert_eq!(r.outcome, Outcome::New);
+    assert_eq!(r.receipt.acked_msg_id, e.msg_id);
+    assert_eq!(r.receipt.receiver_last_contiguous, 1);
+}
+
+#[test]
+fn old_format_message_does_not_block_later_messages() {
+    let mut s = Store::open(&temp_db("oldfmt-seq"), &KEY).unwrap();
+    let (e1, s1) = old_format(1, "draft-old-1", 500);
+    let (e2, s2) = at(2, "VOUCHER", "draft-new-2", 700);
+    assert_eq!(recv(&mut s, &e1, &s1, T0).outcome, Outcome::New);
+    let r2 = recv(&mut s, &e2, &s2, T0);
+    assert_eq!(r2.outcome, Outcome::New);
+    assert_eq!(r2.receipt.receiver_last_contiguous, 2);
+}
+
+#[test]
+fn resend_after_restart_is_a_duplicate_with_a_fresh_ack_and_no_second_voucher() {
+    let path = temp_db("restart-dup");
+    let (e, sig) = old_format(1, "draft-old-1", 500);
+    {
+        let mut s = Store::open(&path, &KEY).unwrap();
+        assert_eq!(recv(&mut s, &e, &sig, T0).outcome, Outcome::New);
+    }
+    // Restart: the PC has the voucher, but the phone never saw the ack and resends.
+    let mut s = Store::open(&path, &KEY).unwrap();
+    let r = recv(&mut s, &e, &sig, T0 + 1);
+    assert_eq!(r.outcome, Outcome::Duplicate);
+    assert_eq!(r.receipt.acked_msg_id, e.msg_id);
+    assert_eq!(r.receipt.receiver_last_contiguous, 1);
+}
+
+#[test]
+fn message_with_neither_draft_id_nor_draft_json_id_is_still_refused() {
+    let mut s = Store::open(&temp_db("nofield"), &KEY).unwrap();
+    let payload = Value::Map(vec![("draft_json".into(), Value::Text("{\"kind\":\"entry\"}".into()))]);
+    let (e, sig) = build_envelope(
+        &EnvelopeFields { msg_id: "bad-1", msg_type: "VOUCHER", device_id: "phone-1", epoch_id: "epoch-1", seq: 1, from_seq: 1, to_seq: 1 },
+        &payload,
+        &HashSigner,
+    );
+    assert!(matches!(inbox::receive(&mut s, &HashVerifier, &e, &sig, T0), Err(InboxError::Protocol(_))));
+}

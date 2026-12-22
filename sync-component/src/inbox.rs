@@ -93,13 +93,34 @@ fn new_receipt(msg_id: &str, hash: [u8; 32], from: i64, to: i64, last_contiguous
     }
 }
 
+/// The draft ID of a message. Current phones put `draft_id` at the top level. Older
+/// phones queued only `draft_json`, which carries the same ID as its `id` field, so
+/// those messages are read from there. The signed payload itself is never changed.
 fn draft_of(payload: &Value) -> Result<String, InboxError> {
     match payload {
-        Value::Map(entries) => match entries.iter().find(|(k, _)| k == "draft_id") {
-            Some((_, Value::Text(t))) if !t.is_empty() => Ok(t.clone()),
-            _ => Err(ProtocolError { reason: "PAYLOAD", message: "payload has no draft_id".into() }.into()),
-        },
+        Value::Map(entries) => {
+            if let Some((_, Value::Text(t))) = entries.iter().find(|(k, _)| k == "draft_id") {
+                if !t.is_empty() {
+                    return Ok(t.clone());
+                }
+            }
+            if let Some(id) = entries.iter().find(|(k, _)| k == "draft_json").and_then(|(_, v)| match v {
+                Value::Text(json) => draft_id_inside(json),
+                _ => None,
+            }) {
+                return Ok(id);
+            }
+            Err(ProtocolError { reason: "PAYLOAD", message: "payload has no draft_id".into() }.into())
+        }
         _ => Err(ProtocolError { reason: "PAYLOAD", message: "payload is not a map".into() }.into()),
+    }
+}
+
+fn draft_id_inside(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    match v.get("id") {
+        Some(serde_json::Value::String(id)) if !id.is_empty() => Some(id.clone()),
+        _ => None,
     }
 }
 

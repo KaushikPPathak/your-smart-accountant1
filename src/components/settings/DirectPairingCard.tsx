@@ -254,6 +254,15 @@ export function DirectPairingCard() {
         )}
         <div className="space-y-2 border-t pt-3">
           <div className="flex items-center justify-between">
+            <p className="text-sm font-medium">Sync with phones</p>
+            <Button size="sm" onClick={async () => { await loadVouchers(); await loadFetches(); }}>Sync now</Button>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Phones send directly to this PC. Sync now reloads what they have sent and what they have fetched.
+          </p>
+        </div>
+        <div className="space-y-2 border-t pt-3">
+          <div className="flex items-center justify-between">
             <p className="text-sm font-medium">Vouchers received from phones</p>
             <Button variant="ghost" size="sm" onClick={loadVouchers}>Refresh</Button>
           </div>
