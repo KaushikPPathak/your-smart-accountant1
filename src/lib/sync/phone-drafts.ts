@@ -37,9 +37,10 @@ import { startFromEarliest } from "@/lib/sync/phone-sync";
 import { getOrCreateDeviceId, getSyncProvider, syncFolderFor } from "@/lib/sync/sync-setup";
 import { appKeyStore } from "@/lib/sync/app-key-store";
 import { phoneKeyStore } from "@/lib/sync/phone-key-store";
-import { newId } from "@/lib/utils/sys-utils";
+import { getDbInstance, newId } from "@/lib/utils/sys-utils";
+import { resolveDraftMasters, type DraftMasters, type PcMasterSets } from "@/lib/sync/draft-masters";
 import { isAndroidTauri } from "@/lib/native-bridge";
-import { phoneQueueVoucher, phoneSyncNow } from "@/lib/phone-pairing";
+import { phoneQueueVoucher, phoneSyncNow, phoneVoucherStatus } from "@/lib/phone-pairing";
 import { draftIdsInBooks, voucherForDraft } from "@/lib/sync/draft-books";
 import { parseRecoveryText, recoveryFileName } from "@/lib/sync/recovery-key";
 import { SyncCryptoError } from "@/lib/sync/sync-crypto";
@@ -369,9 +370,24 @@ async function queueDirect(draft: PhoneDraft): Promise<void> {
     // The PC inbox reads draft_id from the top level and refuses the message without it.
     await phoneQueueVoucher(draft.id, { draft_id: draft.id, draft_json: JSON.stringify(toWire(draft)) });
     await phoneSyncNow();
+    await markDirectReceived(draft.companyId, draft.id);
   } catch {
     // Still queued on the phone if the queue saved; sent on the next sync.
   }
+}
+
+/**
+ * Once the PC has the voucher over direct sync, mark the phone's draft as sent,
+ * so the phone does not show it as waiting. Only "ready" or "posted" counts.
+ */
+export async function markDirectReceived(companyId: string, draftId: string): Promise<boolean> {
+  const reply = await phoneVoucherStatus([draftId]);
+  const got = reply.ok && reply.statuses.some((s) => s.draft_id === draftId && (s.state === "ready" || s.state === "posted"));
+  if (!got) return false;
+  const list = listPhoneDrafts(companyId);
+  const next = list.map((d) => (d.id === draftId && d.status === "waiting" ? { ...d, status: "sent" as const } : d));
+  if (next.some((d, i) => d !== list[i])) savePhoneDrafts(companyId, next);
+  return true;
 }
 
 /**
@@ -641,6 +657,22 @@ async function saveIncomingDrafts(
   if (next) writeJson(PC_INBOX(companyId), next);
 }
 
+/** This PC's ledgers and items for a company, for matching a phone bill's masters. */
+async function loadPcMasterSets(companyId: string): Promise<PcMasterSets> {
+  const db = (await getDbInstance()) as {
+    cache_ledgers: { where: (k: string) => { equals: (v: string) => { toArray: () => Promise<Array<{ id: string; name: string; is_deleted?: boolean }>> } } };
+    cache_items: { where: (k: string) => { equals: (v: string) => { toArray: () => Promise<Array<{ id: string; name: string; is_deleted?: boolean }>> } } };
+  };
+  const [ledgers, items] = await Promise.all([
+    db.cache_ledgers.where("company_id").equals(companyId).toArray(),
+    db.cache_items.where("company_id").equals(companyId).toArray(),
+  ]);
+  return {
+    ledgers: ledgers.filter((l) => !l.is_deleted).map((l) => ({ id: l.id, name: l.name })),
+    items: items.filter((i) => !i.is_deleted).map((i) => ({ id: i.id, name: i.name })),
+  };
+}
+
 /**
  * Turn vouchers received over direct sync into drafts the Post list can post.
  * A voucher is postable only when the phone sent its full form (draft_json).
@@ -653,6 +685,7 @@ export async function importDirectVouchers(
   let notPostable = 0;
   const existingIds = new Set(listPcDrafts(companyId).map((draft) => draft.id));
   const candidates: PcDraft[] = [];
+  let masterSets: PcMasterSets | null = null;
   for (const v of vouchers) {
     if (existingIds.has(v.draft_id)) continue;
     const draft = readDirectDraft(v.payload);
@@ -661,13 +694,34 @@ export async function importDirectVouchers(
       continue;
     }
     existingIds.add(v.draft_id);
+    // Match the bill's party and items to this PC's masters, creating any that are missing.
+    masterSets ??= await loadPcMasterSets(companyId);
+    const snap = await resolveDraftMasters(
+      draft.snap,
+      draft.snap.masters as DraftMasters | undefined,
+      masterSets,
+      {
+        party: async (p) => {
+          const { createLedger } = await import("@/lib/offline/masters");
+          const row = await createLedger({ company_id: companyId, name: p.name, type: p.type, gstin: p.gstin, state_code: p.state_code });
+          masterSets!.ledgers.push({ id: row.id, name: row.name });
+          return row.id;
+        },
+        item: async (i) => {
+          const { createItem } = await import("@/lib/offline/masters");
+          const row = await createItem({ company_id: companyId, name: i.name, unit: i.unit, gst_rate: i.gst_rate, hsn_code: i.hsn_code });
+          masterSets!.items.push({ id: row.id, name: row.name });
+          return row.id;
+        },
+      },
+    );
     candidates.push({
       id: v.draft_id,
       kind: draft.kind,
       companyId,
       createdAt: draft.createdAt,
       senderDeviceId: v.device_id,
-      snap: draft.snap,
+      snap,
       source: "p2p",
     });
   }

@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { isAndroidTauri } from "@/lib/native-bridge";
 import { saveDraftOnPhone } from "@/lib/sync/phone-drafts";
+import { buildDraftMasters } from "@/lib/sync/draft-masters";
 import { shareDraftBill } from "@/lib/draft-invoice-pdf";
 import { Pencil, Plus, Save, Truck, UserPlus, X } from "lucide-react";
 import { QuickLedgerDialog, type QuickLedger } from "./QuickLedgerDialog";
@@ -886,9 +887,23 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
       return;
     }
 
+    // Names and tax details travel with the bill, so the PC can match or create
+    // the party and items, whose ids exist only on this device.
+    const billParty = ledgers.find((l) => l.id === partyId);
+    const billItems = lines
+      .map((l) => items.find((i) => i.id === l.item_id))
+      .filter((i): i is ItemOpt => Boolean(i));
+    const masters = buildDraftMasters(
+      billParty
+        ? { id: billParty.id, name: billParty.name, type: billParty.type, gstin: billParty.gstin, state_code: billParty.state_code }
+        : null,
+      billItems.map((i) => ({ id: i.id, name: i.name, unit: i.unit, gst_rate: i.gst_rate, hsn_code: i.hsn_code })),
+    );
+
     // Snapshot for background save
     const snap = {
       companyId: activeCompanyId,
+      masters,
       voucherType,
       voucherDate: date,
       partyId,

@@ -5,7 +5,20 @@ vi.mock("@/lib/sync/draft-books", () => ({
   voucherForDraft: vi.fn(async () => null),
 }));
 
+vi.mock("@/lib/utils/sys-utils", async (orig) => ({
+  ...(await orig<typeof import("@/lib/utils/sys-utils")>()),
+  getDbInstance: vi.fn(async () => ({
+    cache_ledgers: { where: () => ({ equals: () => ({ toArray: async () => [] }) }) },
+    cache_items: { where: () => ({ equals: () => ({ toArray: async () => [] }) }) },
+  })),
+}));
+vi.mock("@/lib/offline/masters", () => ({
+  createLedger: vi.fn(async (p: { name: string }) => ({ id: `pc-ledger-${p.name}`, name: p.name })),
+  createItem: vi.fn(async (p: { name: string }) => ({ id: `pc-item-${p.name}`, name: p.name })),
+}));
+
 import { draftIdsInBooks } from "@/lib/sync/draft-books";
+import { createItem, createLedger } from "@/lib/offline/masters";
 import { importDirectVouchers, listPcDrafts, readDirectDraft } from "@/lib/sync/phone-drafts";
 
 const snap = { companyId: "co-1", voucherType: "sales", voucherDate: "2026-12-14", refNo: "S-1", totals: { total_paise: 118000 } };
@@ -69,5 +82,35 @@ describe("direct sync import", () => {
     expect(again.added).toBe(0);
     expect(listPcDrafts("co-1").map((d) => d.id)).toEqual(["d-1"]);
     expect(listPcDrafts("co-1")[0].source).toBe("p2p");
+  });
+});
+
+describe("direct sync import of a bill with masters", () => {
+  it("creates the missing party and item on the PC and points the bill at them", async () => {
+    vi.mocked(createLedger).mockClear();
+    vi.mocked(createItem).mockClear();
+    const withMasters = {
+      ...fullDraft,
+      id: "d-masters",
+      snap: {
+        ...snap,
+        partyId: "phone-party",
+        lines: [{ l: { item_id: "phone-item", qty: "12", rate: "150" } }],
+        masters: {
+          party: { id: "phone-party", name: "Asha Traders", type: "sundry_debtor", gstin: null, state_code: "29" },
+          items: [{ id: "phone-item", name: "Basmati 1121", unit: "KG", gst_rate: 0, hsn_code: "100630" }],
+        },
+      },
+    };
+    await importDirectVouchers("co-1", [{
+      draft_id: "d-masters",
+      device_id: "phone-1",
+      payload: JSON.stringify({ draft_id: "d-masters", draft_json: JSON.stringify(withMasters) }),
+    }]);
+    expect(createLedger).toHaveBeenCalledTimes(1);
+    expect(createItem).toHaveBeenCalledTimes(1);
+    const imported = listPcDrafts("co-1").find((d) => d.id === "d-masters")!;
+    expect(imported.snap.partyId).toBe("pc-ledger-Asha Traders");
+    expect((imported.snap.lines as Array<{ l: { item_id: string } }>)[0].l.item_id).toBe("pc-item-Basmati 1121");
   });
 });
