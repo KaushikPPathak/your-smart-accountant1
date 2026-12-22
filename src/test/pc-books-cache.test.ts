@@ -60,3 +60,40 @@ describe("PC books into the phone cache", () => {
     expect(await db.cache_vouchers.where("company_id").equals("co-2").count()).toBe(1);
   });
 });
+
+describe("open-year apply keeps earlier years", () => {
+  const withYears = (companyId: string, from: string, voucherIds: [string, string][]) =>
+    JSON.stringify({
+      years: [{ label: "26-27", from, to: "2027-03-31", closed: false }],
+      company: { id: companyId, name: "Test Co" },
+      settings: { id: `settings-${companyId}` },
+      ledgers: [{ id: "l1", name: "Ravi" }],
+      items: [],
+      vouchers: voucherIds.map(([id, d]) => ({ id, voucher_date: d, voucher_type: "sales" })),
+      voucher_entries: voucherIds.map(([id]) => ({ id: `e-${id}`, voucher_id: id, ledger_id: "l1" })),
+      voucher_items: [],
+      bill_allocations: [],
+    });
+
+  beforeEach(async () => {
+    await db.transaction("rw", [db.cache_ledgers, db.cache_items, db.cache_vouchers, db.cache_voucher_entries, db.cache_voucher_items, db.cache_bill_allocations, db.cache_company_settings, db.meta], async () => {
+      await Promise.all([db.cache_ledgers, db.cache_items, db.cache_vouchers, db.cache_voucher_entries, db.cache_voucher_items, db.cache_bill_allocations, db.cache_company_settings, db.meta].map((t) => t.clear()));
+    });
+  });
+
+  it("replaces only the open year's vouchers and keeps last year's readable", async () => {
+    await applyPcBooksToCache("co-9", books("co-9", ["old"]).replace('"2026-05-01"', '"2025-06-01"'));
+    await applyPcBooksToCache("co-9", withYears("co-9", "2026-04-01", [["cur1", "2026-05-01"]]), "open");
+    const ids = (await db.cache_vouchers.where("company_id").equals("co-9").toArray()).map((v) => v.id).sort();
+    expect(ids).toEqual(["cur1", "old"]);
+    const entries = (await db.cache_voucher_entries.where("company_id").equals("co-9").toArray()).map((e) => e.voucher_id).sort();
+    expect(entries).toEqual(["cur1", "old"]);
+  });
+
+  it("drops an open-year voucher the PC removed, without touching last year", async () => {
+    await applyPcBooksToCache("co-8", withYears("co-8", "2026-04-01", [["old", "2025-06-01"], ["gone", "2026-05-01"]]), "full");
+    await applyPcBooksToCache("co-8", withYears("co-8", "2026-04-01", [["keep", "2026-06-01"]]), "open");
+    const ids = (await db.cache_vouchers.where("company_id").equals("co-8").toArray()).map((v) => v.id).sort();
+    expect(ids).toEqual(["keep", "old"]);
+  });
+});

@@ -3,7 +3,7 @@
  * the vouchers of the current and previous financial year. The desktop app writes
  * this file; the sync service sends it when a phone asks.
  */
-import { buildCompanyBackup } from "@/lib/backup";
+import { buildCompanyBackup, type CompanyBackup } from "@/lib/backup";
 
 export interface FyYear {
   label: string;
@@ -61,7 +61,17 @@ export async function buildFySnapshot(
   companyId: string,
   years?: FyYear[],
 ): Promise<Record<string, unknown>> {
-  const b = await buildCompanyBackup(companyId);
+  return snapshotFromBackup(await buildCompanyBackup(companyId), years);
+}
+
+/**
+ * Cut one snapshot out of an already-built company backup. Lets the publisher read the
+ * company's books once and prepare both files from that single read.
+ */
+export function snapshotFromBackup(
+  b: CompanyBackup,
+  years?: FyYear[],
+): Record<string, unknown> {
   years ??= fyYearsCovering((b.vouchers as Row[]).map((v) => String(v.voucher_date ?? "")), new Date());
   const from = years.map((y) => y.from).sort()[0];
   const to = years.map((y) => y.to).sort().at(-1) ?? "";
@@ -120,8 +130,10 @@ async function publishOne(key: string, snap: Record<string, unknown>): Promise<b
 export async function publishFySnapshot(companyId: string, now = Date.now()): Promise<boolean> {
   const last = lastPublished.get(companyId);
   if (last !== undefined && now - last < FY_PUBLISH_EVERY_MS) return false;
-  const full = await buildFySnapshot(companyId);
-  const open = await buildFySnapshot(companyId, [fyYearsFor(new Date())[1]]);
+  // One read of the company's books feeds both files.
+  const backup = await buildCompanyBackup(companyId);
+  const full = snapshotFromBackup(backup);
+  const open = snapshotFromBackup(backup, [fyYearsFor(new Date())[1]]);
   const wrote = await publishOne(companyId, full);
   await publishOne(`${companyId}-current`, open);
   lastPublished.set(companyId, now);

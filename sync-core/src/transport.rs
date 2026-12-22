@@ -281,6 +281,13 @@ pub fn snapshot_file_name(company_id: &str) -> Option<String> {
     ok.then(|| format!("fy-snapshot-{company_id}.json"))
 }
 
+/// The small file beside a company's snapshot that holds the snapshot's version (SHA-256 hex
+/// of its bytes). The desktop app writes it after the snapshot, so the PC can answer "nothing
+/// changed" without reading or hashing the whole snapshot.
+pub fn snapshot_version_file_name(company_id: &str) -> Option<String> {
+    snapshot_file_name(company_id).map(|n| format!("{n}.version"))
+}
+
 /// The device id of a connection's peer, if that peer is paired.
 pub fn peer_device_of(conn: &Connection, peers: &Peers) -> Option<String> {
     device_for_key(peers, conn.remote_id().as_bytes())

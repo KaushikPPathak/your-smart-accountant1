@@ -38,6 +38,8 @@ keyring = { version = "3", features = ["windows-native"] }
 # clipboard as a real file reference (CF_HDROP) so WhatsApp pastes it as an
 # attachment instead of a bitmap.
 clipboard-win = "5"
+# SHA-256 of the company snapshot, written beside it as its version (see pc_publish_fy_snapshot).
+sha2 = "0.10"
 
 [features]
 default = ["custom-protocol"]

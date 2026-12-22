@@ -45,35 +45,26 @@ export async function pullBooks(companyId: string): Promise<PullBooksResult> {
   let fullApplied = false;
   let keptCloud = false;
 
-  // 1. The open year.
+  // Apply one saved file to the cache, then record its version. The version is written only
+  // after the apply succeeds, so an interrupted apply is downloaded again on the next pull.
+  const applyFile = async (key: string, version: string | null | undefined, scope: "full" | "open"): Promise<boolean> => {
+    const saved = await phoneFySnapshot(key);
+    if (!saved.ok || !saved.json) return false;
+    const r = await applyPcBooksToCache(companyId, saved.json, scope);
+    if (version) writeVersion(key, version);
+    keptCloud ||= !r.applied;
+    return r.applied;
+  };
+
+  // 1. The open year. Only this year's vouchers are replaced; earlier years stay readable.
   const open = await phonePullFy(openKey, readVersion(openKey));
   if (!open.ok) return { ok: false, changed: false, error: open.error ?? "NETWORK_UNAVAILABLE" };
-  if (!open.unchanged) {
-    if (open.version) writeVersion(openKey, open.version);
-    const saved = await phoneFySnapshot(openKey);
-    if (saved.ok && saved.json) {
-      const r = await applyPcBooksToCache(companyId, saved.json);
-      openApplied = r.applied;
-      keptCloud ||= !r.applied;
-    }
-  }
+  if (!open.unchanged) openApplied = await applyFile(openKey, open.version, "open");
 
-  // 2. Every year, only if the PC's full file changed.
+  // 2. Every year, only if the PC's full file changed. An up-to-date phone reads no file here.
   const full = await phonePullFy(companyId, readVersion(companyId));
   if (!full.ok) return { ok: false, changed: openApplied, error: full.error ?? "NETWORK_UNAVAILABLE" };
-  if (!full.unchanged) {
-    if (full.version) writeVersion(companyId, full.version);
-    const saved = await phoneFySnapshot(companyId);
-    if (saved.ok && saved.json) {
-      const r = await applyPcBooksToCache(companyId, saved.json);
-      fullApplied = r.applied;
-      keptCloud ||= !r.applied;
-    }
-  } else if (openApplied) {
-    // The open year replaced the cache with this year only; put the full books back.
-    const saved = await phoneFySnapshot(companyId);
-    if (saved.ok && saved.json) await applyPcBooksToCache(companyId, saved.json);
-  }
+  if (!full.unchanged) fullApplied = await applyFile(companyId, full.version, "full");
 
   // Keep a copy in Downloads whenever the full books changed, so an uninstall does not lose them.
   // A failed copy never fails the sync.

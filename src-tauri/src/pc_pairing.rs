@@ -250,7 +250,16 @@ pub async fn pc_publish_fy_snapshot(company_id: String, json: String) -> Publish
         let name = format!("fy-snapshot-{company_id}.json");
         let tmp = dir.join(format!("{name}.tmp"));
         std::fs::write(&tmp, json.as_bytes()).map_err(|_| "SAVE_FAILED".to_string())?;
-        std::fs::rename(&tmp, dir.join(&name)).map_err(|_| "SAVE_FAILED".to_string())
+        std::fs::rename(&tmp, dir.join(&name)).map_err(|_| "SAVE_FAILED".to_string())?;
+        // The version file the sync service reads to answer "unchanged" without reading the
+        // snapshot. Same value the phone computes: SHA-256 of the bytes, lower-case hex.
+        // Written after the snapshot, so a crash in between leaves an old version, and the
+        // next publish (run again at startup) corrects it.
+        use sha2::{Digest, Sha256};
+        let version: String = Sha256::digest(json.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let vtmp = dir.join(format!("{name}.version.tmp"));
+        std::fs::write(&vtmp, version.as_bytes()).map_err(|_| "SAVE_FAILED".to_string())?;
+        std::fs::rename(&vtmp, dir.join(format!("{name}.version"))).map_err(|_| "SAVE_FAILED".to_string())
     })();
     match result {
         Ok(()) => PublishReply { ok: true, error: None },

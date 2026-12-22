@@ -37,20 +37,32 @@ describe("pullBooks", () => {
     expect(pull).toHaveBeenCalledWith("co-1", "v-full");
   });
 
-  it("applies the open year first, then the full books when both changed", async () => {
+  it("applies the open year first (open scope), then the full books when both changed", async () => {
     pull.mockResolvedValueOnce({ ok: true, bytes: 10, version: "o2" }).mockResolvedValueOnce({ ok: true, bytes: 99, version: "f2" });
     const r = await pullBooks("co-1");
     expect(r.changed).toBe(true);
-    expect(apply.mock.calls.map((c) => c[1])).toEqual([`{"key":"${OPEN}"}`, `{"key":"co-1"}`]);
+    expect(apply.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      [`{"key":"${OPEN}"}`, "open"],
+      [`{"key":"co-1"}`, "full"],
+    ]);
     expect(localStorage.getItem(`ym_pc_version:${OPEN}`)).toBe("o2");
     expect(localStorage.getItem("ym_pc_version:co-1")).toBe("f2");
   });
 
-  it("puts the full books back when only the open year changed", async () => {
+  it("does not re-read the full file when only the open year changed", async () => {
     pull.mockResolvedValueOnce({ ok: true, bytes: 10, version: "o2" }).mockResolvedValueOnce({ ok: true, bytes: 0, unchanged: true });
     await pullBooks("co-1");
-    // open year applied, then the saved full file re-applied so the cache is not left with one year
-    expect(apply.mock.calls.map((c) => c[1])).toEqual([`{"key":"${OPEN}"}`, `{"key":"co-1"}`]);
+    // Only the open-year file is read and applied; earlier years in the cache stay as they are.
+    expect(apply.mock.calls.map((c) => [c[1], c[2]])).toEqual([[`{"key":"${OPEN}"}`, "open"]]);
+    expect(saved.mock.calls.map((c) => c[0])).toEqual([OPEN]);
+  });
+
+  it("keeps the previous version when the apply fails, so the next pull downloads again", async () => {
+    localStorage.setItem(`ym_pc_version:${OPEN}`, "o1");
+    pull.mockResolvedValueOnce({ ok: true, bytes: 10, version: "o2" }).mockResolvedValueOnce({ ok: true, bytes: 0, unchanged: true });
+    apply.mockRejectedValueOnce(new Error("disk full"));
+    await expect(pullBooks("co-1")).rejects.toThrow("disk full");
+    expect(localStorage.getItem(`ym_pc_version:${OPEN}`)).toBe("o1");
   });
 
   it("reports a failed pull and keeps what the phone has", async () => {

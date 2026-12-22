@@ -5225,6 +5225,7 @@ dependencies = [
  "keyring",
  "serde",
  "serde_json",
+ "sha2",
  "sync-core",
  "sync-ipc",
  "tauri",

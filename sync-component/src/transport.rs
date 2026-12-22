@@ -239,6 +239,16 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str
     let Some(name) = sync_core::transport::snapshot_file_name(company) else {
         return error_reply("BAD_COMPANY");
     };
+    // Fast path: the version file says the phone already has the current snapshot. Nothing
+    // else is read, so an up-to-date phone costs the PC one small file read.
+    if let (Some(have), Some(vname)) = (have, sync_core::transport::snapshot_version_file_name(company)) {
+        let vpath = dir.join(vname);
+        if let Ok(Ok(saved)) = tokio::task::spawn_blocking(move || std::fs::read_to_string(&vpath)).await {
+            if saved.trim() == have {
+                return cbor::encode(&map(vec![("unchanged", Value::Text(saved.trim().to_string()))])).expect("unchanged reply encodable");
+            }
+        }
+    }
     let path = dir.join(name);
     let log_dir = dir.clone();
     // The open-year file is "<company>-current"; the log shows the company itself.

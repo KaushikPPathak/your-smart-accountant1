@@ -260,3 +260,44 @@ async fn paired_phone_lists_the_companies_the_pc_shares() {
     let text = client.list_companies(addr, &pc.device_id).await.unwrap();
     assert_eq!(text, "co-a\tMontu Traders\nco-b\tAvni Exports\n");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn up_to_date_phone_is_answered_from_the_version_file() {
+    let dir = std::env::temp_dir().join(format!("snapshot-version-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-v.json"));
+    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-v.json.version"));
+
+    let pc = Identity::generate("pc.test").unwrap();
+    let phone = Identity::generate("phone.test").unwrap();
+    let mut pc_peers = Peers::default();
+    pc_peers.pair_identity(&phone);
+    let mut phone_peers = Peers::default();
+    phone_peers.pair_identity(&pc);
+    let store = Store::open(&temp_db("version-file"), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir.clone());
+    let addr = node.local_addr().unwrap();
+    tokio::spawn(node.run());
+    let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
+
+    // The desktop writes the snapshot and its version file.
+    let old = b"{\"company\":\"V1\"}";
+    std::fs::write(dir.join("fy-snapshot-co-v.json"), old).unwrap();
+    let v1 = sync_core::transport::snapshot_version(old);
+    std::fs::write(dir.join("fy-snapshot-co-v.json.version"), &v1).unwrap();
+
+    // The phone is current. The PC answers "unchanged" from the version file alone.
+    // The snapshot is replaced here WITHOUT updating the version file; a PC that read the
+    // snapshot would see the new bytes and send them. So this proves the file was not read.
+    std::fs::write(dir.join("fy-snapshot-co-v.json"), b"{\"company\":\"V2-unversioned\"}").unwrap();
+    match client.pull_snapshot(addr, &pc.device_id, "co-v", "LG-K41S", Some(&v1)).await.unwrap() {
+        sync_core::transport::PullReply::Unchanged => {}
+        other => panic!("expected Unchanged from the version file, got {other:?}"),
+    }
+
+    // A phone with an older version still gets the bytes that are actually on disk.
+    match client.pull_snapshot(addr, &pc.device_id, "co-v", "LG-K41S", Some("0ld")).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, .. } => assert_eq!(bytes, b"{\"company\":\"V2-unversioned\"}"),
+        other => panic!("expected the file, got {other:?}"),
+    }
+}
