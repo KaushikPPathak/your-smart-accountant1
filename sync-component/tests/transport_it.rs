@@ -294,12 +294,66 @@ async fn unchanged_poll_reads_no_snapshot_bytes() {
     let first = client.pull_snapshot(addr, &pc_id, "co-g", "LG-K41S", None).await.unwrap();
     assert!(matches!(first, sync_core::transport::PullReply::Snapshot { .. }));
 
-    // Remove the generation file. A PC that read snapshot bytes for the poll would now fail;
-    // the pointer alone must answer "unchanged".
-    std::fs::remove_file(dir.join(snapshot_gen::generation_name("co-g", &v1))).unwrap();
+    // Overwrite the generation file with same-length bytes that hash differently. A PC that
+    // read and hashed the file for this poll would notice; the presence check alone must
+    // answer "unchanged".
+    let path = dir.join(snapshot_gen::generation_name("co-g", &v1));
+    std::fs::write(&path, b"{\"books\":\"XX\"}").unwrap();
     match client.pull_snapshot(addr, &pc_id, "co-g", "LG-K41S", Some(&v1)).await.unwrap() {
         sync_core::transport::PullReply::Unchanged => {}
         other => panic!("expected Unchanged with no snapshot bytes read, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn up_to_date_phone_gets_a_recoverable_error_when_the_generation_file_is_missing() {
+    let dir = fresh("missing-uptodate");
+    let v1 = snapshot_gen::publish(&dir, "co-m", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("missing-uptodate", dir.clone()).await;
+    std::fs::remove_file(dir.join(snapshot_gen::generation_name("co-m", &v1))).unwrap();
+
+    match client.pull_snapshot(addr, &pc_id, "co-m", "LG-K41S", Some(&v1)).await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, "SNAPSHOT_MISSING"),
+        other => panic!("expected SNAPSHOT_MISSING, got {other:?}"),
+    }
+    assert!(snapshot_gen::take_republish_request(&dir, "co-m").unwrap(), "the desktop must be asked to republish");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_time_phone_gets_a_recoverable_error_when_the_generation_file_is_missing() {
+    let dir = fresh("missing-first");
+    let v1 = snapshot_gen::publish(&dir, "co-f", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("missing-first", dir.clone()).await;
+    std::fs::remove_file(dir.join(snapshot_gen::generation_name("co-f", &v1))).unwrap();
+
+    match client.pull_snapshot(addr, &pc_id, "co-f", "LG-K41S", None).await {
+        Err(TransportError::Refused(r)) => assert_eq!(r, "SNAPSHOT_MISSING"),
+        other => panic!("expected SNAPSHOT_MISSING, got {other:?}"),
+    }
+    assert!(snapshot_gen::take_republish_request(&dir, "co-f").unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_the_desktop_republishes_both_phone_kinds_get_the_books() {
+    let dir = fresh("missing-recover");
+    let v1 = snapshot_gen::publish(&dir, "co-k", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("missing-recover", dir.clone()).await;
+    std::fs::remove_file(dir.join(snapshot_gen::generation_name("co-k", &v1))).unwrap();
+    assert!(client.pull_snapshot(addr, &pc_id, "co-k", "LG-K41S", Some(&v1)).await.is_err());
+
+    // The desktop publishes the same books again: a new generation (or the same one, rewritten).
+    let v2 = snapshot_gen::publish(&dir, "co-k", b"{\"books\":\"v1\"}").unwrap();
+    assert_eq!(v1, v2, "the same bytes give the same generation");
+    match client.pull_snapshot(addr, &pc_id, "co-k", "LG-K41S", Some(&v1)).await.unwrap() {
+        sync_core::transport::PullReply::Unchanged => {}
+        other => panic!("an up-to-date phone should be unchanged after recovery, got {other:?}"),
+    }
+    match client.pull_snapshot(addr, &pc_id, "co-k", "LG-K41S", None).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, version } => {
+            assert_eq!(bytes, b"{\"books\":\"v1\"}");
+            assert_eq!(version, v2);
+        }
+        other => panic!("a first-time phone should get the books, got {other:?}"),
     }
 }
 

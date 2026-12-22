@@ -252,6 +252,22 @@ pub async fn pc_publish_fy_snapshot(company_id: String, json: String) -> Publish
     }
 }
 
+/// True when the sync service asked for this company to be published again (its generation file
+/// went missing). The request is removed as it is taken. Non-Windows builds never have one.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pc_take_republish_request(company_id: String) -> bool {
+    let Ok(base) = std::env::var("LOCALAPPDATA") else { return false };
+    let dir = std::path::PathBuf::from(base).join("AccountingSync");
+    snapshot_gen::take_republish_request(&dir, &company_id).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn pc_take_republish_request(_company_id: String) -> bool {
+    false
+}
+
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn pc_publish_fy_snapshot(_company_id: String, _json: String) -> PublishReply {

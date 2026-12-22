@@ -59,7 +59,9 @@ describe("books snapshot", () => {
     // Same data again: nothing is written, so phones see no change.
     expect(await publishFySnapshot("c2", t0 + FY_PUBLISH_EVERY_MS)).toBe(false);
     // Writes the full file and the open-year file the first time, neither after that.
-    const calls = invoke.mock.calls as unknown as Array<[string, { companyId: string }]>;
+    const calls = (invoke.mock.calls as unknown as Array<[string, { companyId: string }]>).filter(
+      (c) => c[0] === "pc_publish_fy_snapshot",
+    );
     const keys = calls.map((c) => c[1].companyId);
     expect(keys).toEqual(["c2", "c2-current"]);
   });

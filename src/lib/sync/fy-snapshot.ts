@@ -128,6 +128,15 @@ async function publishOne(key: string, snap: Record<string, unknown>): Promise<b
  * phone fetches first. Desktop app only.
  */
 export async function publishFySnapshot(companyId: string, now = Date.now()): Promise<boolean> {
+  // The sync service asks for a fresh publish when the file a current pointer names is missing.
+  // That request goes ahead of the throttle and of the unchanged check.
+  const { invoke } = await import("@tauri-apps/api/core");
+  const requested = await invoke<boolean>("pc_take_republish_request", { companyId }).catch(() => false);
+  if (requested === true) {
+    lastDigest.delete(companyId);
+    lastDigest.delete(`${companyId}-current`);
+    lastPublished.delete(companyId);
+  }
   const last = lastPublished.get(companyId);
   if (last !== undefined && now - last < FY_PUBLISH_EVERY_MS) return false;
   // One read of the company's books feeds both files.

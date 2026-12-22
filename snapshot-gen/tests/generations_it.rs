@@ -1,4 +1,4 @@
-use snapshot_gen::{commit, current, publish, read_generation, stage, version_of};
+use snapshot_gen::{commit, current, generation_name, publish, read_generation, stage, version_of};
 use std::path::PathBuf;
 
 fn fresh_dir(name: &str) -> PathBuf {
@@ -98,4 +98,87 @@ fn bench_unchanged_poll() {
     }
     let after = t.elapsed() / n;
     println!("unchanged poll, 20 MB snapshot: before (read + hash) {before:?}, after (pointer read) {after:?}");
+}
+
+#[test]
+fn repeated_edits_and_syncs_keep_the_folder_bounded() {
+    let d = fresh_dir("bounded");
+    let big = vec![b'a'; 1024 * 1024];
+    for i in 0..300u32 {
+        let mut bytes = big.clone();
+        bytes[0] = (i % 251) as u8;
+        bytes[1] = (i / 251) as u8;
+        let _ = publish(&d, "co-b", &bytes).unwrap();
+        // Syncs between edits read the pointer only; they must not add files.
+        let _ = current(&d, "co-b").unwrap();
+    }
+    let company_files: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("fy-snapshot-co-b."))
+        .collect();
+    assert_eq!(company_files.len(), 2, "one pointer and one generation, got {company_files:?}");
+    let bytes_on_disk: u64 = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+    assert!(bytes_on_disk < 2 * 1024 * 1024 + 1024, "about one snapshot on disk, got {bytes_on_disk} bytes");
+}
+
+#[test]
+fn interrupted_stages_and_temporary_files_are_removed_at_the_next_commit() {
+    let d = fresh_dir("leftovers");
+    for i in 0..5u8 {
+        let _ = stage(&d, "co-l", &[i; 16]).unwrap();
+    }
+    std::fs::write(d.join("fy-snapshot-co-l.current.tmp"), b"half").unwrap();
+    std::fs::write(d.join("fy-snapshot-co-l.abc.json.tmp"), b"half").unwrap();
+    let v = publish(&d, "co-l", b"final").unwrap();
+    let left: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("fy-snapshot-co-l."))
+        .collect();
+    let mut expected = vec![format!("fy-snapshot-co-l.{v}.json"), "fy-snapshot-co-l.current".to_string()];
+    expected.sort();
+    let mut got = left.clone();
+    got.sort();
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn a_reader_mid_transfer_keeps_its_file_and_the_current_generation_survives() {
+    use std::io::Read;
+    let d = fresh_dir("transfer");
+    let old = publish(&d, "co-t", b"old books").unwrap();
+    // A transfer opens the old generation and is still reading it when the next publish commits.
+    let mut open = std::fs::File::open(d.join(generation_name("co-t", &old))).unwrap();
+    let new = publish(&d, "co-t", b"new books").unwrap();
+    let mut body = Vec::new();
+    open.read_to_end(&mut body).unwrap();
+    assert_eq!(body, b"old books", "the open transfer reads the bytes it started with");
+    assert_eq!(current(&d, "co-t").unwrap().as_deref(), Some(new.as_str()));
+    assert_eq!(read_generation(&d, "co-t", &new).unwrap(), b"new books");
+}
+
+#[test]
+fn republishing_an_earlier_content_keeps_that_generation_current() {
+    let d = fresh_dir("revert");
+    let a = publish(&d, "co-v", b"A").unwrap();
+    let b = publish(&d, "co-v", b"B").unwrap();
+    let a_again = publish(&d, "co-v", b"A").unwrap();
+    assert_eq!(a, a_again);
+    assert_eq!(current(&d, "co-v").unwrap().as_deref(), Some(a.as_str()));
+    assert_eq!(read_generation(&d, "co-v", &a).unwrap(), b"A");
+    assert!(!d.join(generation_name("co-v", &b)).exists());
+}
+
+#[test]
+fn a_cleanup_failure_never_blocks_a_publish() {
+    let d = fresh_dir("stuck");
+    let _ = publish(&d, "co-x", b"one").unwrap();
+    // A directory with a generation-shaped name cannot be removed as a file; the publish still succeeds.
+    let stuck_version = version_of(b"stuck");
+    std::fs::create_dir_all(d.join(generation_name("co-x", &stuck_version))).unwrap();
+    let v = publish(&d, "co-x", b"two").unwrap();
+    assert_eq!(current(&d, "co-x").unwrap().as_deref(), Some(v.as_str()));
 }

@@ -257,8 +257,14 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str
             Ok(Ok(None)) => return legacy_reply(&dir, &name, &company_id, &peer, &label, have.as_deref()).await,
             _ => return error_reply("NO_SNAPSHOT"),
         };
+        // The pointer names a file that is not there: ask the desktop to publish again.
+        let (d, c, v) = (dir.clone(), company.to_string(), version.clone());
+        let present = tokio::task::spawn_blocking(move || snapshot_gen::generation_present(&d, &c, &v)).await;
+        if !matches!(present, Ok(true)) {
+            return missing_reply(&dir, company).await;
+        }
         if have.as_deref() == Some(version.as_str()) {
-            // The phone holds this generation. Nothing else is read.
+            // The phone holds this generation. Only its presence was checked; no bytes are read.
             return cbor::encode(&map(vec![("unchanged", Value::Text(version))])).expect("unchanged reply encodable");
         }
         let (d, c, v) = (dir.clone(), company.to_string(), version.clone());
@@ -277,7 +283,16 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str
             _ => return error_reply("NO_SNAPSHOT"),
         }
     }
-    error_reply("NO_SNAPSHOT")
+    // Two tries and the file was never there: the pointer is stale.
+    missing_reply(&dir, company).await
+}
+
+/// The pointer names a generation file that is missing. A recoverable error: the phone retries
+/// later, and the desktop is asked to publish the company again.
+async fn missing_reply(dir: &PathBuf, company: &str) -> Vec<u8> {
+    let (d, c) = (dir.clone(), company.to_string());
+    let _ = tokio::task::spawn_blocking(move || snapshot_gen::request_republish(&d, &c)).await;
+    error_reply("SNAPSHOT_MISSING")
 }
 
 /// The pre-generation layout: one plain file, its version computed from its bytes.

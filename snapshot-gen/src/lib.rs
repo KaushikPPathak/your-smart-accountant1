@@ -104,8 +104,12 @@ pub fn publish(dir: &Path, company: &str, bytes: &[u8]) -> io::Result<String> {
     Ok(version)
 }
 
-/// Remove generation files other than `keep`. Only files matching this company's generation
-/// name pattern are touched, never the legacy file, the pointer, or another company's files.
+/// Remove this company's old generation files and leftover temporary files, keeping `keep`.
+///
+/// Runs after every commit, so it also clears generations left behind by an earlier removal that
+/// failed (for example, a file still open by a transfer on Windows). A failed removal is skipped:
+/// it never blocks a publish, and the next commit tries again. Only files named for this company
+/// are touched: never the legacy file, the pointer, or another company's files.
 fn collect_old(dir: &Path, company: &str, keep: &str) {
     let prefix = format!("fy-snapshot-{company}.");
     let keep_name = generation_name(company, keep);
@@ -113,9 +117,46 @@ fn collect_old(dir: &Path, company: &str, keep: &str) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(&prefix) else { continue };
-        let Some(version) = rest.strip_suffix(".json") else { continue };
-        if name != keep_name && is_version(version) {
+        let stale_generation = rest
+            .strip_suffix(".json")
+            .is_some_and(is_version)
+            && name != keep_name;
+        // Temporary files: a generation or pointer write that was interrupted.
+        let temporary = rest.ends_with(".tmp");
+        if stale_generation || temporary {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Name of the file the sync service writes when the generation the pointer names is missing.
+/// The desktop app sees it, publishes again from the books, and removes it.
+pub fn republish_request_name(company: &str) -> String {
+    format!("fy-snapshot-{company}.republish")
+}
+
+/// Ask the desktop app to publish this company again. Safe to call repeatedly.
+pub fn request_republish(dir: &Path, company: &str) -> io::Result<()> {
+    if !safe_company_id(company) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "BAD_COMPANY"));
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(republish_request_name(company)), b"missing generation")
+}
+
+/// True when a republish was requested; the request is removed as it is taken.
+pub fn take_republish_request(dir: &Path, company: &str) -> io::Result<bool> {
+    if !safe_company_id(company) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "BAD_COMPANY"));
+    }
+    match std::fs::remove_file(dir.join(republish_request_name(company))) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// True when the generation file the pointer names is present. Reads its metadata only.
+pub fn generation_present(dir: &Path, company: &str, version: &str) -> bool {
+    dir.join(generation_name(company, version)).is_file()
 }

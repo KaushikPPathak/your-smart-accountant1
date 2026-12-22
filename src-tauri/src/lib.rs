@@ -289,6 +289,7 @@ pub fn run() {
             pc_pairing::pc_pair_cancel,
             pc_pairing::pc_list_vouchers,
             pc_pairing::pc_publish_fy_snapshot,
+            pc_pairing::pc_take_republish_request,
             pc_pairing::pc_fetch_log,
             pc_pairing::pc_publish_voucher_status,
             pc_pairing::pc_publish_company_index,
