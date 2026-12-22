@@ -58,6 +58,13 @@ jobs:
         working-directory: sync-component
         run: cargo test --locked --all-targets
 
+
+      # The desktop bundle includes the release build of the PC sync program
+      # (src-tauri/tauri.windows.conf.json), so build it the same way before checking the desktop crate.
+      - name: Build the PC sync program (release, lockfile enforced)
+        working-directory: sync-component
+        run: cargo build --locked --release --bin accounting-sync
+
       # The desktop crate's Windows-only code (publishing committed snapshot generations).
       # tauri-build needs the frontend folder to exist; an empty placeholder is enough for a check.
       - name: Check the desktop crate with the lockfile enforced
@@ -65,7 +72,3 @@ jobs:
         run: |
           mkdir -p dist/client && echo "<html></html>" > dist/client/index.html
           cd src-tauri && cargo check --locked --lib
-
-      - name: Build the PC sync program
-        working-directory: sync-component
-        run: cargo build --bin accounting-sync
