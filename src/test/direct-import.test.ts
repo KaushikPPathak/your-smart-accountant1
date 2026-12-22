@@ -5,6 +5,7 @@ vi.mock("@/lib/sync/draft-books", () => ({
   voucherForDraft: vi.fn(async () => null),
 }));
 
+import { draftIdsInBooks } from "@/lib/sync/draft-books";
 import { importDirectVouchers, listPcDrafts, readDirectDraft } from "@/lib/sync/phone-drafts";
 
 const snap = { companyId: "co-1", voucherType: "sales", voucherDate: "2026-12-14", refNo: "S-1", totals: { total_paise: 118000 } };
@@ -24,6 +25,26 @@ describe("direct sync import", () => {
     };
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("window", { dispatchEvent: () => true, localStorage: storage });
+  });
+
+  it("checks the books once per batch and merges overlapping imports", async () => {
+    const posted = vi.mocked(draftIdsInBooks);
+    posted.mockClear();
+    const row = (id: string) => ({ draft_id: id, device_id: "phone-1", payload: payloadOf(fullDraft) });
+    posted.mockResolvedValueOnce(new Set(["posted"])).mockResolvedValueOnce(new Set(["posted"]));
+    await Promise.all([
+      importDirectVouchers("co-1", ["a", "b", "posted", "a"].map(row)),
+      importDirectVouchers("co-1", ["b", "c"].map(row)),
+    ]);
+    expect(posted).toHaveBeenCalledTimes(2);
+    expect(listPcDrafts("co-1").map((draft) => draft.id).sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("leaves the inbox untouched when posted drafts cannot be checked", async () => {
+    vi.mocked(draftIdsInBooks).mockRejectedValueOnce(new Error("Books unavailable"));
+    await expect(importDirectVouchers("co-1", [{ draft_id: "x", device_id: "p", payload: payloadOf(fullDraft) }]))
+      .rejects.toThrow("Books unavailable");
+    expect(listPcDrafts("co-1")).toEqual([]);
   });
 
   it("reads a full voucher form from the payload", () => {

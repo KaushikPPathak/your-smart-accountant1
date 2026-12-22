@@ -75,8 +75,9 @@ export async function applyPcBooksToCache(
           await t.where("company_id").equals(companyId).filter(touchesStale).delete();
         }
       }
-      // Masters come from the open file, which carries the full masters.
-      for (const t of [db.cache_ledgers, db.cache_items, db.cache_company_settings] as const) await t.where("company_id").equals(companyId).delete();
+      // Masters are upserted, not cleared: an earlier year's voucher may point at a ledger or item
+      // the open-year payload does not carry, and the report must still name it. A full apply,
+      // which runs in the same pull when the PC's full file changed, clears and replaces them.
     } else {
       for (const t of tables) await t.where("company_id").equals(companyId).delete();
     }

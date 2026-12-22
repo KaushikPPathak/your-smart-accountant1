@@ -8,6 +8,10 @@ on:
       - "sync-ipc/**"
       - "sync-core/**"
       - "sync-component/**"
+      - "snapshot-gen/**"
+      - "src-tauri/src/pc_pairing.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
       - ".github/workflows/sync-component-test.yml"
   pull_request:
     paths:
@@ -35,18 +39,32 @@ jobs:
             sync-ipc -> target
             sync-core -> target
             sync-component -> target
+            snapshot-gen -> target
+            src-tauri -> target
+
+      - name: Test snapshot-gen
+        working-directory: snapshot-gen
+        run: cargo test --locked --all-targets
 
       - name: Test sync-ipc
         working-directory: sync-ipc
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
 
       - name: Test sync-core
         working-directory: sync-core
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
 
       - name: Test sync-component
         working-directory: sync-component
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
+
+      # The desktop crate's Windows-only code (publishing committed snapshot generations).
+      # tauri-build needs the frontend folder to exist; an empty placeholder is enough for a check.
+      - name: Check the desktop crate with the lockfile enforced
+        shell: bash
+        run: |
+          mkdir -p dist/client && echo "<html></html>" > dist/client/index.html
+          cd src-tauri && cargo check --locked --lib
 
       - name: Build the PC sync program
         working-directory: sync-component

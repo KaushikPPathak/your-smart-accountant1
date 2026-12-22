@@ -650,22 +650,17 @@ export async function importDirectVouchers(
 ): Promise<{ added: number; notPostable: number }> {
   let added = 0;
   let notPostable = 0;
-  const current = listPcDrafts(companyId);
+  const existingIds = new Set(listPcDrafts(companyId).map((draft) => draft.id));
+  const candidates: PcDraft[] = [];
   for (const v of vouchers) {
-    if (current.some((d) => d.id === v.draft_id)) continue;
+    if (existingIds.has(v.draft_id)) continue;
     const draft = readDirectDraft(v.payload);
-    if (!draft) {
+    if (!draft || draft.snap.companyId !== companyId) {
       notPostable++;
       continue;
     }
-    // A voucher for another company is not for this books file.
-    if (draft.snap.companyId !== companyId) {
-      notPostable++;
-      continue;
-    }
-    // Already in the books: nothing to show.
-    if (await voucherForDraft(companyId, v.draft_id).catch(() => null)) continue;
-    current.push({
+    existingIds.add(v.draft_id);
+    candidates.push({
       id: v.draft_id,
       kind: draft.kind,
       companyId,
@@ -674,10 +669,17 @@ export async function importDirectVouchers(
       snap: draft.snap,
       source: "p2p",
     });
-    added++;
+  }
+  if (candidates.length) {
+    const posted = await draftIdsInBooks(companyId);
+    // Manual and background sync may overlap while the database read is pending.
+    const current = listPcDrafts(companyId);
+    const present = new Set(current.map((draft) => draft.id));
+    const additions = candidates.filter((draft) => !present.has(draft.id) && !posted.has(draft.id));
+    added = additions.length;
+    if (added) savePcDrafts(companyId, [...current, ...additions]);
   }
   if (added > 0) {
-    savePcDrafts(companyId, current);
     if (typeof window !== "undefined") window.dispatchEvent(new Event(DRAFTS_CHANGED));
   }
   return { added, notPostable };

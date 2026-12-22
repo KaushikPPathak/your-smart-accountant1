@@ -52,6 +52,16 @@ export async function draftIdsInBooks(companyId: string): Promise<Set<string>> {
   return draftIdsIn(await companyVouchers(companyId));
 }
 
+/** Build one lookup for a company during a phone-status refresh. Keep the first
+ * match, including deleted vouchers, just as voucherForDraft does. */
+export async function postedVouchersByDraft(companyId: string): Promise<Map<string, VoucherLike>> {
+  const byDraft = new Map<string, VoucherLike>();
+  for (const row of await companyVouchers(companyId)) {
+    if (row.source_draft_id && !byDraft.has(row.source_draft_id)) byDraft.set(row.source_draft_id, row);
+  }
+  return byDraft;
+}
+
 /** The voucher posted from this draft, if one exists. */
 export async function voucherForDraft(companyId: string, draftId: string): Promise<VoucherLike | null> {
   const rows = await companyVouchers(companyId);

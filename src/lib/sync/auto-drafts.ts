@@ -20,7 +20,7 @@ import {
   importDirectVouchers,
   readDirectDraft,
 } from "@/lib/sync/phone-drafts";
-import { voucherForDraft } from "@/lib/sync/draft-books";
+import { postedVouchersByDraft, type VoucherLike } from "@/lib/sync/draft-books";
 
 export const AUTO_INTERVAL_MS = 60_000;
 const PHONE_DRAFTS_PREFIX = "ym_sync_phone_drafts:";
@@ -81,20 +81,34 @@ async function tick(): Promise<void> {
           }
           // Tell the phones what became of each voucher they sent.
           const lines: string[] = [];
+          const byCompany = new Map<string, Map<string, VoucherLike>>();
+          let complete = true;
           for (const v of direct.vouchers) {
             const d = readDirectDraft(v.payload);
             if (!d) {
               lines.push(`${v.draft_id}\tno_form\t`);
               continue;
             }
-            const inBooks = await voucherForDraft(String(d.snap.companyId), v.draft_id).catch(() => null);
+            const company = String(d.snap.companyId);
+            let vouchers = byCompany.get(company);
+            if (!vouchers) {
+              try {
+                vouchers = await postedVouchersByDraft(company);
+                byCompany.set(company, vouchers);
+              } catch (error) {
+                logStepError("status", company, error);
+                complete = false;
+                break;
+              }
+            }
+            const inBooks = vouchers.get(v.draft_id);
             lines.push(
               inBooks
                 ? `${v.draft_id}\tposted\t${String(inBooks.voucher_number ?? "").replace(/[\t\n\r]/g, " ")}`
                 : `${v.draft_id}\tready\t`,
             );
           }
-          await pcPublishVoucherStatus(lines.join("\n")).catch((e) => console.warn("[drafts] status not saved:", e));
+          if (complete) await pcPublishVoucherStatus(lines.join("\n")).catch((e) => console.warn("[drafts] status not saved:", e));
         }
       }
       // The companies phones can add after pairing: the same ones whose snapshot is published.
