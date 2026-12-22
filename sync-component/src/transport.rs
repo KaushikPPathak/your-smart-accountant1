@@ -230,8 +230,12 @@ pub const COMPANY_INDEX: &str = "companies.txt";
 /// The file the desktop app writes with the status of each direct voucher.
 pub const VOUCHER_STATUS: &str = "voucher-status.txt";
 
-/// The snapshot file for one company as the reply to a pull. Refused if missing,
-/// not a valid company id, or too large to send in one message.
+/// The snapshot for one company as the reply to a pull.
+///
+/// The current generation comes from the pointer file. When the phone already holds that
+/// version, the reply is "unchanged" and no snapshot bytes are read. Otherwise the generation
+/// file the pointer names is read and checked against its version. A folder with no pointer
+/// (written by an older app) is served from the legacy file, as before.
 async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str, have: Option<&str>) -> Vec<u8> {
     let Some(dir) = ctx.snapshot.clone() else {
         return error_reply("NO_SNAPSHOT");
@@ -239,31 +243,61 @@ async fn pull_reply(ctx: &Arc<PcContext>, company: &str, peer: &str, label: &str
     let Some(name) = sync_core::transport::snapshot_file_name(company) else {
         return error_reply("BAD_COMPANY");
     };
-    // Fast path: the version file says the phone already has the current snapshot. Nothing
-    // else is read, so an up-to-date phone costs the PC one small file read.
-    if let (Some(have), Some(vname)) = (have, sync_core::transport::snapshot_version_file_name(company)) {
-        let vpath = dir.join(vname);
-        if let Ok(Ok(saved)) = tokio::task::spawn_blocking(move || std::fs::read_to_string(&vpath)).await {
-            if saved.trim() == have {
-                return cbor::encode(&map(vec![("unchanged", Value::Text(saved.trim().to_string()))])).expect("unchanged reply encodable");
-            }
-        }
-    }
-    let path = dir.join(name);
-    let log_dir = dir.clone();
-    // The open-year file is "<company>-current"; the log shows the company itself.
+    // The "-current" suffix names the open-year file; the log shows the company itself.
     let company_id = company.strip_suffix("-current").unwrap_or(company).to_string();
     let (peer, label) = (peer.to_string(), label.to_string());
     let have = have.map(str::to_string);
+
+    // Up to two tries: a generation can be collected between reading the pointer and the file.
+    for _ in 0..2 {
+        let (d, c) = (dir.clone(), company.to_string());
+        let pointer = tokio::task::spawn_blocking(move || snapshot_gen::current(&d, &c)).await;
+        let version = match pointer {
+            Ok(Ok(Some(v))) => v,
+            Ok(Ok(None)) => return legacy_reply(&dir, &name, &company_id, &peer, &label, have.as_deref()).await,
+            _ => return error_reply("NO_SNAPSHOT"),
+        };
+        if have.as_deref() == Some(version.as_str()) {
+            // The phone holds this generation. Nothing else is read.
+            return cbor::encode(&map(vec![("unchanged", Value::Text(version))])).expect("unchanged reply encodable");
+        }
+        let (d, c, v) = (dir.clone(), company.to_string(), version.clone());
+        let read = tokio::task::spawn_blocking(move || snapshot_gen::read_generation(&d, &c, &v)).await;
+        match read {
+            Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
+                if snapshot_gen::version_of(&bytes) != version {
+                    return error_reply("NO_SNAPSHOT");
+                }
+                let _ = tokio::task::spawn_blocking(move || record_fetch(&dir, &peer, &company_id, &label)).await;
+                return cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes)), ("version", Value::Text(version))]))
+                    .expect("snapshot reply encodable");
+            }
+            Ok(Ok(_)) => return error_reply("TOO_LARGE"),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            _ => return error_reply("NO_SNAPSHOT"),
+        }
+    }
+    error_reply("NO_SNAPSHOT")
+}
+
+/// The pre-generation layout: one plain file, its version computed from its bytes.
+async fn legacy_reply(
+    dir: &PathBuf,
+    name: &str,
+    company_id: &str,
+    peer: &str,
+    label: &str,
+    have: Option<&str>,
+) -> Vec<u8> {
+    let path = dir.join(name);
+    let (d, peer, label, company_id) = (dir.clone(), peer.to_string(), label.to_string(), company_id.to_string());
     match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
         Ok(Ok(bytes)) if bytes.len() + 1024 <= MAX_MESSAGE_BYTES => {
             let version = sync_core::transport::snapshot_version(&bytes);
-            if have.as_deref() == Some(version.as_str()) {
-                // The phone already has this exact file; nothing to send, nothing to log.
+            if have == Some(version.as_str()) {
                 return cbor::encode(&map(vec![("unchanged", Value::Text(version))])).expect("unchanged reply encodable");
             }
-            // Recorded for the PC screen. A failure to log never blocks the phone.
-            let _ = tokio::task::spawn_blocking(move || record_fetch(&log_dir, &peer, &company_id, &label)).await;
+            let _ = tokio::task::spawn_blocking(move || record_fetch(&d, &peer, &company_id, &label)).await;
             cbor::encode(&map(vec![("snapshot", Value::Bytes(bytes)), ("version", Value::Text(version))]))
                 .expect("snapshot reply encodable")
         }

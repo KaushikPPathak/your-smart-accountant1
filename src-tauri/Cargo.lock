@@ -5225,7 +5225,7 @@ dependencies = [
  "keyring",
  "serde",
  "serde_json",
- "sha2",
+ "snapshot-gen",
  "sync-core",
  "sync-ipc",
  "tauri",
@@ -5238,6 +5238,14 @@ dependencies = [
  "tauri-plugin-share-text",
  "tauri-plugin-shell",
  "tauri-plugin-sql",
+]
+
+[[package]]
+name = "snapshot-gen"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "sha2",
 ]
 
 [[package]]

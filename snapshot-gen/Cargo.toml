@@ -1,0 +1,12 @@
+[package]
+name = "snapshot-gen"
+version = "0.1.0"
+edition = "2021"
+description = "Committed generations of a company's phone snapshot: an immutable file per version plus one pointer that names the current version."
+
+[dependencies]
+sha2 = "0.10"
+data-encoding = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

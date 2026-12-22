@@ -261,43 +261,110 @@ async fn paired_phone_lists_the_companies_the_pc_shares() {
     assert_eq!(text, "co-a\tMontu Traders\nco-b\tAvni Exports\n");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn up_to_date_phone_is_answered_from_the_version_file() {
-    let dir = std::env::temp_dir().join(format!("snapshot-version-{}", std::process::id()));
+/// A PC node serving `dir`, and a paired phone client for it.
+async fn serve_generations(name: &str, dir: PathBuf) -> (std::net::SocketAddr, String, PhoneClient) {
     std::fs::create_dir_all(&dir).unwrap();
-    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-v.json"));
-    let _ = std::fs::remove_file(dir.join("fy-snapshot-co-v.json.version"));
-
     let pc = Identity::generate("pc.test").unwrap();
     let phone = Identity::generate("phone.test").unwrap();
     let mut pc_peers = Peers::default();
     pc_peers.pair_identity(&phone);
     let mut phone_peers = Peers::default();
     phone_peers.pair_identity(&pc);
-    let store = Store::open(&temp_db("version-file"), &KEY).unwrap();
-    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir.clone());
+    let store = Store::open(&temp_db(name), &KEY).unwrap();
+    let node = PcNode::bind(pc.clone(), pc_peers, store, LOOPBACK.parse().unwrap()).await.unwrap().with_snapshot(dir);
     let addr = node.local_addr().unwrap();
     tokio::spawn(node.run());
     let client = PhoneClient::bind(phone.clone(), phone_peers).await.unwrap();
+    (addr, pc.device_id.clone(), client)
+}
 
-    // The desktop writes the snapshot and its version file.
-    let old = b"{\"company\":\"V1\"}";
-    std::fs::write(dir.join("fy-snapshot-co-v.json"), old).unwrap();
-    let v1 = sync_core::transport::snapshot_version(old);
-    std::fs::write(dir.join("fy-snapshot-co-v.json.version"), &v1).unwrap();
+fn fresh(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("gen-serve-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
 
-    // The phone is current. The PC answers "unchanged" from the version file alone.
-    // The snapshot is replaced here WITHOUT updating the version file; a PC that read the
-    // snapshot would see the new bytes and send them. So this proves the file was not read.
-    std::fs::write(dir.join("fy-snapshot-co-v.json"), b"{\"company\":\"V2-unversioned\"}").unwrap();
-    match client.pull_snapshot(addr, &pc.device_id, "co-v", "LG-K41S", Some(&v1)).await.unwrap() {
+#[tokio::test(flavor = "multi_thread")]
+async fn unchanged_poll_reads_no_snapshot_bytes() {
+    let dir = fresh("unchanged");
+    let v1 = snapshot_gen::publish(&dir, "co-g", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("unchanged", dir.clone()).await;
+
+    let first = client.pull_snapshot(addr, &pc_id, "co-g", "LG-K41S", None).await.unwrap();
+    assert!(matches!(first, sync_core::transport::PullReply::Snapshot { .. }));
+
+    // Remove the generation file. A PC that read snapshot bytes for the poll would now fail;
+    // the pointer alone must answer "unchanged".
+    std::fs::remove_file(dir.join(snapshot_gen::generation_name("co-g", &v1))).unwrap();
+    match client.pull_snapshot(addr, &pc_id, "co-g", "LG-K41S", Some(&v1)).await.unwrap() {
         sync_core::transport::PullReply::Unchanged => {}
-        other => panic!("expected Unchanged from the version file, got {other:?}"),
+        other => panic!("expected Unchanged with no snapshot bytes read, got {other:?}"),
     }
+}
 
-    // A phone with an older version still gets the bytes that are actually on disk.
-    match client.pull_snapshot(addr, &pc.device_id, "co-v", "LG-K41S", Some("0ld")).await.unwrap() {
-        sync_core::transport::PullReply::Snapshot { bytes, .. } => assert_eq!(bytes, b"{\"company\":\"V2-unversioned\"}"),
-        other => panic!("expected the file, got {other:?}"),
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_generation_is_not_served_until_committed() {
+    let dir = fresh("staged");
+    let v1 = snapshot_gen::publish(&dir, "co-s", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("staged", dir.clone()).await;
+
+    // The PC has written v2 but not committed it, then was interrupted.
+    let _v2 = snapshot_gen::stage(&dir, "co-s", b"{\"books\":\"v2\"}").unwrap();
+
+    // A phone on v1 is still told "unchanged": v1 is the committed version.
+    match client.pull_snapshot(addr, &pc_id, "co-s", "LG-K41S", Some(&v1)).await.unwrap() {
+        sync_core::transport::PullReply::Unchanged => {}
+        other => panic!("expected Unchanged for the committed v1, got {other:?}"),
+    }
+    // A phone with no version gets v1 bytes with v1's version: the pair always matches.
+    match client.pull_snapshot(addr, &pc_id, "co-s", "LG-K41S", None).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, version } => {
+            assert_eq!(bytes, b"{\"books\":\"v1\"}");
+            assert_eq!(version, v1);
+        }
+        other => panic!("expected the committed file, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_on_an_older_version_gets_the_new_books_once_committed() {
+    let dir = fresh("commit");
+    let v1 = snapshot_gen::publish(&dir, "co-c", b"{\"books\":\"v1\"}").unwrap();
+    let (addr, pc_id, client) = serve_generations("commit", dir.clone()).await;
+    assert!(matches!(
+        client.pull_snapshot(addr, &pc_id, "co-c", "LG-K41S", Some(&v1)).await.unwrap(),
+        sync_core::transport::PullReply::Unchanged
+    ));
+
+    let v2 = snapshot_gen::publish(&dir, "co-c", b"{\"books\":\"v2\"}").unwrap();
+    match client.pull_snapshot(addr, &pc_id, "co-c", "LG-K41S", Some(&v1)).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, version } => {
+            assert_eq!(bytes, b"{\"books\":\"v2\"}");
+            assert_eq!(version, v2);
+        }
+        other => panic!("expected the v2 books, got {other:?}"),
+    }
+    assert!(matches!(
+        client.pull_snapshot(addr, &pc_id, "co-c", "LG-K41S", Some(&v2)).await.unwrap(),
+        sync_core::transport::PullReply::Unchanged
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_after_interrupted_publish_serves_the_last_commit() {
+    let dir = fresh("restart");
+    let v1 = snapshot_gen::publish(&dir, "co-r", b"{\"books\":\"v1\"}").unwrap();
+    let _ = snapshot_gen::stage(&dir, "co-r", b"{\"books\":\"v2\"}").unwrap();
+    std::fs::write(dir.join("fy-snapshot-co-r.current.tmp"), b"half").unwrap();
+
+    // A new PC service process on the same folder: nothing carried over in memory.
+    let (addr, pc_id, client) = serve_generations("restart", dir.clone()).await;
+    match client.pull_snapshot(addr, &pc_id, "co-r", "LG-K41S", None).await.unwrap() {
+        sync_core::transport::PullReply::Snapshot { bytes, version } => {
+            assert_eq!(bytes, b"{\"books\":\"v1\"}");
+            assert_eq!(version, v1);
+        }
+        other => panic!("expected v1 after restart, got {other:?}"),
     }
 }

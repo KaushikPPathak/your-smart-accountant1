@@ -139,48 +139,10 @@ pub struct FetchLogReply {
 pub async fn pc_fetch_log() -> FetchLogReply {
     let read = || -> Result<Vec<FetchRow>, String> {
         let base = std::env::var("LOCALAPPDATA").map_err(|_| "NO_DATA_FOLDER".to_string())?;
-        let path = std::path::PathBuf::from(base).join("AccountingSync").join("fetch-log.txt");
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(_) => return Err("READ_FAILED".into()),
-        };
-        let mut rows: Vec<FetchRow> = text
-            .lines()
-            .filter_map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                if f.len() < 4 {
-                    return None;
-                }
-                Some(FetchRow {
-                    at: f[0].parse().ok()?,
-                    device_id: f[1].to_string(),
-                    company_id: f[2].to_string(),
-                    device_name: f[3].to_string(),
-                })
-            })
-            .collect();
-        rows.reverse();
-        rows.truncate(50);
-        Ok(rows)
-    };
-    match read() {
-        Ok(rows) => FetchLogReply { ok: true, rows, error: None },
-        Err(code) => FetchLogReply { ok: false, rows: Vec::new(), error: Some(code) },
-    }
-}
-
-/// Save the status of each direct voucher (tab-separated lines) for phones to read.
-#[cfg(windows)]
-#[tauri::command]
-pub async fn pc_publish_voucher_status(text: String) -> PublishReply {
-    let result = (|| -> Result<(), String> {
-        let base = std::env::var("LOCALAPPDATA").map_err(|_| "NO_DATA_FOLDER".to_string())?;
         let dir = std::path::PathBuf::from(base).join("AccountingSync");
-        std::fs::create_dir_all(&dir).map_err(|_| "SAVE_FAILED".to_string())?;
-        let tmp = dir.join("voucher-status.txt.tmp");
-        std::fs::write(&tmp, text.as_bytes()).map_err(|_| "SAVE_FAILED".to_string())?;
-        std::fs::rename(&tmp, dir.join("voucher-status.txt")).map_err(|_| "SAVE_FAILED".to_string())
+        // Writes the generation file, then commits it by replacing the pointer. The sync service
+        // only ever sees a matching snapshot and version pair.
+        snapshot_gen::publish(&dir, &company_id, json.as_bytes()).map(|_| ()).map_err(|_| "SAVE_FAILED".to_string())
     })();
     match result {
         Ok(()) => PublishReply { ok: true, error: None },
