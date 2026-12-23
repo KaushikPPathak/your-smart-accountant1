@@ -821,6 +821,14 @@ export async function postVouchers(
       continue;
     }
     const partyId = v.party ? (ledgerId.get(lc(v.party)) ?? null) : null;
+    // A named party that does not resolve must not be matched to another party's voucher.
+    if (v.party && !partyId) {
+      result.failed.push({
+        name: label,
+        reason: `Party not found: ${v.party}. Check the party ledger before importing this voucher.`,
+      });
+      continue;
+    }
     if (partyId && v.party_gstin && ledgerWithoutGstin.has(partyId) && !gstinFill.has(partyId)) {
       gstinFill.set(partyId, v.party_gstin);
     }
@@ -829,7 +837,9 @@ export async function postVouchers(
     const dupKey = `${v.vtype}|${v.voucher_no}|${v.date}`;
     const seenHere = v.voucher_no ? (stored.get(dupKey) ?? []) : [];
     if (v.voucher_no) {
-      const cands = seenHere.filter((c) => !c.used);
+      // Only vouchers of the same party are candidates. The same number, date and total
+      // from another party is a different invoice.
+      const cands = seenHere.filter((c) => !c.used && c.party === partyId);
       const pick = cands.find((c) => c.total === debitPaise)
         ?? (hasItems ? cands.find((c) => !c.hasItems) : undefined);
       if (pick) {
