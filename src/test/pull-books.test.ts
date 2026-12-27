@@ -27,8 +27,8 @@ beforeEach(() => {
 
 describe("pullBooks", () => {
   it("downloads nothing and applies nothing when the PC has no change", async () => {
-    localStorage.setItem(`ym_pc_version:${OPEN}`, "v-open");
-    localStorage.setItem("ym_pc_version:co-1", "v-full");
+    localStorage.setItem(`ym_pc_version2:${OPEN}`, "v-open");
+    localStorage.setItem("ym_pc_version2:co-1", "v-full");
     pull.mockResolvedValue({ ok: true, bytes: 0, unchanged: true });
     const r = await pullBooks("co-1");
     expect(r).toEqual({ ok: true, changed: false, keptCloud: false });
@@ -45,8 +45,8 @@ describe("pullBooks", () => {
       [`{"key":"${OPEN}"}`, "open"],
       [`{"key":"co-1"}`, "full"],
     ]);
-    expect(localStorage.getItem(`ym_pc_version:${OPEN}`)).toBe("o2");
-    expect(localStorage.getItem("ym_pc_version:co-1")).toBe("f2");
+    expect(localStorage.getItem(`ym_pc_version2:${OPEN}`)).toBe("o2");
+    expect(localStorage.getItem("ym_pc_version2:co-1")).toBe("f2");
   });
 
   it("does not re-read the full file when only the open year changed", async () => {
@@ -58,11 +58,11 @@ describe("pullBooks", () => {
   });
 
   it("keeps the previous version when the apply fails, so the next pull downloads again", async () => {
-    localStorage.setItem(`ym_pc_version:${OPEN}`, "o1");
+    localStorage.setItem(`ym_pc_version2:${OPEN}`, "o1");
     pull.mockResolvedValueOnce({ ok: true, bytes: 10, version: "o2" }).mockResolvedValueOnce({ ok: true, bytes: 0, unchanged: true });
     apply.mockRejectedValueOnce(new Error("disk full"));
     await expect(pullBooks("co-1")).rejects.toThrow("disk full");
-    expect(localStorage.getItem(`ym_pc_version:${OPEN}`)).toBe("o1");
+    expect(localStorage.getItem(`ym_pc_version2:${OPEN}`)).toBe("o1");
   });
 
   it("reports a failed pull and keeps what the phone has", async () => {
@@ -71,5 +71,22 @@ describe("pullBooks", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toBe("NO_SNAPSHOT");
     expect(apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("pullBooks version recording", () => {
+  it("does not record a version when the cache skipped the books (cloud data kept aside)", async () => {
+    apply.mockResolvedValue({ applied: false, reason: "CLOUD_DATA_PRESENT" });
+    pull.mockResolvedValueOnce({ ok: true, bytes: 10, version: "o2" }).mockResolvedValueOnce({ ok: true, bytes: 0, unchanged: true });
+    const r = await pullBooks("co-1");
+    expect(r.keptCloud).toBe(true);
+    expect(localStorage.getItem(`ym_pc_version2:${OPEN}`)).toBeNull();
+  });
+
+  it("ignores a version saved by an older build, so the books are downloaded once more", async () => {
+    localStorage.setItem(`ym_pc_version:${OPEN}`, "old-build");
+    pull.mockResolvedValue({ ok: true, bytes: 10, version: "o2" });
+    await pullBooks("co-1");
+    expect(pull.mock.calls[0]).toEqual([OPEN, null]);
   });
 });

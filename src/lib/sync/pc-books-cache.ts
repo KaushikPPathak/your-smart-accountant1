@@ -25,6 +25,13 @@ function earliestFrom(snap: Record<string, unknown>): string | null {
   return froms[0] ?? null;
 }
 
+/** Latest "to" date among the years a snapshot holds, or null when it holds none. */
+function latestTo(snap: Record<string, unknown>): string | null {
+  const years = Array.isArray(snap.years) ? (snap.years as { to?: unknown }[]) : [];
+  const tos = years.map((y) => (typeof y.to === "string" ? y.to : "")).filter(Boolean).sort();
+  return tos[tos.length - 1] ?? null;
+}
+
 /**
  * Replace this company's local books with the PC copy, when that is allowed.
  *
@@ -60,11 +67,16 @@ export async function applyPcBooksToCache(
   await db.transaction("rw", tables, async () => {
     if (scope === "open" && existing > 0) {
       // Drop only the open year's vouchers and their rows; older years are kept as they are.
+      // Both ends of the open year: a voucher dated after it is not part of this refresh.
       const openFrom = earliestFrom(snap) ?? "";
+      const openTo = latestTo(snap);
       const stale = await db.cache_vouchers
         .where("company_id")
         .equals(companyId)
-        .filter((v: Row) => String(v.voucher_date ?? "") >= openFrom)
+        .filter((v: Row) => {
+          const d = String(v.voucher_date ?? "");
+          return d >= openFrom && (openTo === null || d <= openTo);
+        })
         .primaryKeys();
       const staleIds = new Set(stale.map(String));
       if (staleIds.size) {

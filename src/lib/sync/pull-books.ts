@@ -9,7 +9,9 @@ import { applyPcBooksToCache } from "@/lib/sync/pc-books-cache";
 import { phoneFySnapshot, phonePullFy } from "@/lib/phone-pairing";
 import { saveBooksCopy } from "@/lib/sync/phone-copy";
 
-const versionKey = (key: string) => `ym_pc_version:${key}`;
+// v2: builds before this one wrote the version before the apply, so their saved versions are
+// not trusted. The new key makes each phone download its books once more.
+const versionKey = (key: string) => `ym_pc_version2:${key}`;
 
 function readVersion(key: string): string | null {
   try {
@@ -46,35 +48,45 @@ export async function pullBooks(companyId: string): Promise<PullBooksResult> {
   let keptCloud = false;
 
   // Apply one saved file to the cache, then record its version. The version is written only
-  // after the apply succeeds, so an interrupted apply is downloaded again on the next pull.
-  const applyFile = async (key: string, version: string | null | undefined, scope: "full" | "open"): Promise<boolean> => {
+  // when the cache really took the books. If the apply was skipped (the phone keeps its cloud
+  // data aside) or failed, the next pull downloads the file again.
+  const applyFile = async (
+    key: string,
+    version: string | null | undefined,
+    scope: "full" | "open",
+  ): Promise<{ applied: boolean; json: string | null }> => {
     const saved = await phoneFySnapshot(key);
-    if (!saved.ok || !saved.json) return false;
+    if (!saved.ok || !saved.json) return { applied: false, json: null };
     const r = await applyPcBooksToCache(companyId, saved.json, scope);
-    if (version) writeVersion(key, version);
+    if (r.applied && version) writeVersion(key, version);
     keptCloud ||= !r.applied;
-    return r.applied;
+    return { applied: r.applied, json: saved.json };
   };
 
   // 1. The open year. Only this year's vouchers are replaced; earlier years stay readable.
   const open = await phonePullFy(openKey, readVersion(openKey));
   if (!open.ok) return { ok: false, changed: false, error: open.error ?? "NETWORK_UNAVAILABLE" };
-  if (!open.unchanged) openApplied = await applyFile(openKey, open.version, "open");
+  if (!open.unchanged) openApplied = (await applyFile(openKey, open.version, "open")).applied;
 
   // 2. Every year, only if the PC's full file changed. An up-to-date phone reads no file here.
   const full = await phonePullFy(companyId, readVersion(companyId));
   if (!full.ok) return { ok: false, changed: openApplied, error: full.error ?? "NETWORK_UNAVAILABLE" };
-  if (!full.unchanged) fullApplied = await applyFile(companyId, full.version, "full");
+  let fullJson: string | null = null;
+  if (!full.unchanged) {
+    const f = await applyFile(companyId, full.version, "full");
+    fullApplied = f.applied;
+    fullJson = f.json;
+  }
 
   // Keep a copy in Downloads whenever the full books changed, so an uninstall does not lose them.
   // A failed copy never fails the sync.
   let copiedTo: string | undefined;
   let copyError: string | undefined;
   if (fullApplied) {
-    const saved = await phoneFySnapshot(companyId).catch(() => null);
+    // Reuses the file already read for the apply, so the full snapshot is not read twice.
     let name = "Company";
     try {
-      const parsed = saved?.json ? (JSON.parse(saved.json) as { company?: { name?: unknown } }) : null;
+      const parsed = fullJson ? (JSON.parse(fullJson) as { company?: { name?: unknown } }) : null;
       if (typeof parsed?.company?.name === "string") name = parsed.company.name;
     } catch {
       /* keep the default name */

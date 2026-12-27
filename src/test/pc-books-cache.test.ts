@@ -90,6 +90,13 @@ describe("open-year apply keeps earlier years", () => {
     expect(entries).toEqual(["cur1", "old"]);
   });
 
+  it("keeps a voucher dated after the open year's end when the open year is refreshed", async () => {
+    await applyPcBooksToCache("co-7", withYears("co-7", "2026-04-01", [["after", "2027-05-01"], ["cur", "2026-05-01"]]), "full");
+    await applyPcBooksToCache("co-7", withYears("co-7", "2026-04-01", [["cur", "2026-06-01"]]), "open");
+    const ids = (await db.cache_vouchers.where("company_id").equals("co-7").toArray()).map((v) => v.id).sort();
+    expect(ids).toEqual(["after", "cur"]);
+  });
+
   it("drops an open-year voucher the PC removed, without touching last year", async () => {
     await applyPcBooksToCache("co-8", withYears("co-8", "2026-04-01", [["old", "2025-06-01"], ["gone", "2026-05-01"]]), "full");
     await applyPcBooksToCache("co-8", withYears("co-8", "2026-04-01", [["keep", "2026-06-01"]]), "open");
