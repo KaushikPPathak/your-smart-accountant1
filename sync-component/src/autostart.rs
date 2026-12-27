@@ -56,3 +56,36 @@ pub fn task_xml(exe: &str, user: &str) -> String {
         exe = xml_escape(exe),
     )
 }
+
+/// Register this user's logon task from `task_xml`. The XML is written as UTF-16 with a byte
+/// order mark, which schtasks requires. The task runs at every logon, keeps running until
+/// Windows shuts down, starts on battery, has no time limit and restarts if it fails.
+#[cfg(windows)]
+pub fn register_current_user() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let exe = std::env::current_exe().map_err(|e| format!("locate helper: {e}"))?;
+    let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+    let name = std::env::var("USERNAME").map_err(|_| "USERNAME is not set".to_string())?;
+    let user = if domain.is_empty() { name } else { format!("{domain}\\{name}") };
+
+    let xml = task_xml(&exe.to_string_lossy(), &user);
+    let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let path = std::env::temp_dir().join("AccountingSyncTask.xml");
+    std::fs::write(&path, &bytes).map_err(|e| format!("write task file: {e}"))?;
+
+    let status = Command::new("schtasks")
+        .args(["/Create", "/XML"])
+        .arg(&path)
+        .args(["/TN", TASK_NAME, "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("run schtasks: {e}"))?;
+    let _ = std::fs::remove_file(&path);
+    if status.success() { Ok(()) } else { Err(format!("schtasks exited with {status}")) }
+}

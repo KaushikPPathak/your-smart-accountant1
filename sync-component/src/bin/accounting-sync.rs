@@ -1,11 +1,47 @@
 //! The PC sync component. Task Scheduler starts it at logon (see `autostart.rs`).
 //! It listens for phones on UDP `SYNC_PORT` and answers the app on the local pipe.
+//!
+//! Built as a Windows GUI-subsystem program, so starting it never opens a console window.
+//! Because it has no console, a startup error is written to `sync-error.log` in the
+//! data folder instead of stderr.
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+fn log_error(message: &str) {
+    use std::io::Write;
+    let Ok(base) = std::env::var("LOCALAPPDATA") else { return };
+    let dir = std::path::PathBuf::from(base).join("AccountingSync");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("sync-error.log")) {
+        let _ = writeln!(f, "{} accounting-sync: {message}", chrono_free_stamp());
+    }
+}
+
+#[cfg(windows)]
+fn chrono_free_stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix={secs}")
+}
 
 #[cfg(windows)]
 #[tokio::main]
 async fn main() {
+    // The installer runs `accounting-sync.exe --register-task` once to create the logon task.
+    if std::env::args().any(|a| a == "--register-task") {
+        match sync_component::autostart::register_current_user() {
+            Ok(()) => return,
+            Err(e) => {
+                log_error(&format!("register logon task: {e}"));
+                std::process::exit(1);
+            }
+        }
+    }
     if let Err(e) = run().await {
-        eprintln!("accounting-sync: {e}");
+        log_error(&e);
         std::process::exit(1);
     }
 }
