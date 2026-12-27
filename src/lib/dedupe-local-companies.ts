@@ -46,9 +46,11 @@ export async function dedupeLocalCompaniesOnce(): Promise<{ removed: number } | 
     const db: any = (mod as any).default || (mod as any).offlineDb || (mod as any).db;
     if (!db) return null;
 
+    // A failed read must never look like "no rows": that would make a company look empty
+    // and get deleted. Any failed read stops the run; it is retried on the next start.
     const [picker, snapshot] = await Promise.all([
-      db.companies.toArray().catch(() => []),
-      db.cache_companies.toArray().catch(() => []),
+      db.companies.toArray(),
+      db.cache_companies.toArray(),
     ]);
 
     // Merge into a single map keyed by id, preferring snapshot fields.
@@ -69,16 +71,24 @@ export async function dedupeLocalCompaniesOnce(): Promise<{ removed: number } | 
     const toDelete: string[] = [];
     for (const ids of groups.values()) {
       if (ids.length < 2) continue;
+      // A count that cannot be read is unknown, not zero. The whole group is left alone.
+      let unknown = false;
       const scored = await Promise.all(
         ids.map(async (id) => {
-          const [l, i, v] = await Promise.all([
-            db.cache_ledgers.where("company_id").equals(id).count().catch(() => 0),
-            db.cache_items.where("company_id").equals(id).count().catch(() => 0),
-            db.cache_vouchers.where("company_id").equals(id).count().catch(() => 0),
-          ]);
-          return { id, rows: (l as number) + (i as number) + (v as number) };
+          const counts = await Promise.all([
+            db.cache_ledgers.where("company_id").equals(id).count(),
+            db.cache_items.where("company_id").equals(id).count(),
+            db.cache_vouchers.where("company_id").equals(id).count(),
+          ]).catch(() => null);
+          if (!counts) unknown = true;
+          const rows = counts ? (counts[0] as number) + (counts[1] as number) + (counts[2] as number) : 0;
+          return { id, rows };
         }),
       );
+      if (unknown) {
+        console.warn("dedupeLocalCompaniesOnce: could not count rows for", ids, "; leaving them alone");
+        continue;
+      }
       scored.sort((a, b) => (b.rows - a.rows) || (a.id < b.id ? -1 : 1));
       const winner = scored[0];
       for (const s of scored.slice(1)) {
