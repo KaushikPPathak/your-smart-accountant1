@@ -31,6 +31,23 @@ export function PhoneDirectPairStart() {
     try {
       const read = await readAbsoluteTextFileNative(picked.path);
       if (!read.ok || !read.text) return setNote("Could not read that file. Choose the Smart Accountant copy from Downloads.");
+      // Name the company and the file before anything is replaced.
+      let copyName = "Company";
+      let copyDate = "an unknown date";
+      try {
+        const parsed = JSON.parse(read.text) as { company?: { name?: unknown }; exported_at?: unknown };
+        if (typeof parsed.company?.name === "string") copyName = parsed.company.name;
+        if (typeof parsed.exported_at === "string" && !Number.isNaN(Date.parse(parsed.exported_at))) {
+          copyDate = new Date(parsed.exported_at).toLocaleString();
+        }
+      } catch {
+        /* restoreBooksFromText reports the bad file */
+      }
+      const fileName = picked.path.split(/[\\/]/).pop() ?? "the copy";
+      const sure = window.confirm(
+        `Restore "${copyName}" from ${fileName}?\nCopy made: ${copyDate}\n\nThis replaces this phone's saved books for "${copyName}" with the copy. Cancel to keep what this phone has.`,
+      );
+      if (!sure) return setNote("Restore cancelled. Nothing was changed.");
       const r = await restoreBooksFromText(read.text);
       if (!r.ok || !r.companyId) return setNote(r.error ?? "This file is not a Smart Accountant books copy.");
       await ensurePhoneCompany(r.companyId, r.companyName ?? "Company");
