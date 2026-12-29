@@ -83,6 +83,34 @@ export function isSyncOn(companyId: string): boolean {
   }
 }
 
+const directShareKey = (companyId: string) => `ym_direct_on:${companyId}`;
+
+/**
+ * Share this company with phones over the direct network connection only. No cloud folder is
+ * used, and the company's books stay in the local AccountingSync folder.
+ */
+export function isDirectShareOn(companyId: string): boolean {
+  try {
+    return localStorage.getItem(directShareKey(companyId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setDirectShareOn(companyId: string, on: boolean): void {
+  try {
+    if (on) localStorage.setItem(directShareKey(companyId), "1");
+    else localStorage.removeItem(directShareKey(companyId));
+  } catch {
+    // Ignore: the user can turn sharing on again.
+  }
+}
+
+/** Whether phones can see this company: either the cloud sync or the direct share is on. */
+export function isPhoneSharingOn(companyId: string): boolean {
+  return isSyncOn(companyId) || isDirectShareOn(companyId);
+}
+
 export function setSyncOn(companyId: string, on: boolean): void {
   try {
     if (on) localStorage.setItem(syncOnKey(companyId), "1");

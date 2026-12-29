@@ -20,6 +20,8 @@ import {
   SYNC_PROVIDER_LABEL,
   getSyncProvider,
   isSyncOn,
+  isDirectShareOn,
+  setDirectShareOn,
   setSyncOn,
   setSyncProvider,
   startPhonePairing,
@@ -65,6 +67,7 @@ export function SyncOneDriveCard() {
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [syncOn, setSyncOnState] = useState(false);
+  const [directOn, setDirectOnState] = useState(false);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -86,6 +89,7 @@ export function SyncOneDriveCard() {
       return;
     }
     setSyncOnState(isSyncOn(activeCompanyId));
+    setDirectOnState(isDirectShareOn(activeCompanyId));
     setProviderState(getSyncProvider(activeCompanyId));
   }, [activeCompanyId]);
 
@@ -162,6 +166,22 @@ export function SyncOneDriveCard() {
     setSyncOnState(false);
     setPairing(null);
     toast.success("Sync is off. You can now choose a cloud.");
+  };
+
+  // Share with phones over the direct connection only: no OneDrive folder is set up.
+  const onShareDirect = () => {
+    if (!activeCompanyId) return;
+    setDirectShareOn(activeCompanyId, true);
+    setDirectOnState(true);
+    toast.success("This company is shared with phones over the direct connection. No cloud folder is used.");
+  };
+
+  const onStopDirect = () => {
+    if (!activeCompanyId) return;
+    setDirectShareOn(activeCompanyId, false);
+    setDirectOnState(false);
+    setPairing(null);
+    toast.success("Direct sharing is off for this company.");
   };
 
   const onSyncNow = async () => {
@@ -379,6 +399,19 @@ export function SyncOneDriveCard() {
           )}
         </div>
 
+        {!syncOn && !directOn && (
+          <div className="mb-3">
+            <Button variant="outline" onClick={onShareDirect} disabled={!activeCompanyId}>
+              <Smartphone className="mr-2 h-4 w-4" /> Share with phones directly (no cloud folder)
+            </Button>
+          </div>
+        )}
+        {!syncOn && directOn && (
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <p className="text-muted-foreground">Shared with phones over the direct connection. No cloud folder is used.</p>
+            <Button variant="outline" onClick={onStopDirect}>Stop direct sharing</Button>
+          </div>
+        )}
         {!syncOn ? (
           <div className="space-y-2">
             {!chosenConnected && (

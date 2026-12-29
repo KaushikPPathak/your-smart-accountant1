@@ -6,7 +6,7 @@
 
 import { toast } from "sonner";
 import { isAndroidTauri } from "@/lib/native-bridge";
-import { isSyncOn } from "@/lib/sync/sync-setup";
+import { isPhoneSharingOn } from "@/lib/sync/sync-setup";
 import { publishFySnapshot } from "@/lib/sync/fy-snapshot";
 import { phoneSyncNow } from "@/lib/phone-pairing";
 import { pcListVouchers, pcPublishCompanyIndex, pcPublishVoucherStatus } from "@/lib/pc-pairing";
@@ -25,6 +25,7 @@ import { postedVouchersByDraft, type VoucherLike } from "@/lib/sync/draft-books"
 export const AUTO_INTERVAL_MS = 60_000;
 const PHONE_DRAFTS_PREFIX = "ym_sync_phone_drafts:";
 const SYNC_ON_PREFIX = "ym_sync_on:";
+const DIRECT_ON_PREFIX = "ym_direct_on:";
 
 /** The company IDs stored under a key prefix, e.g. "ym_sync_on:<companyId>". */
 export function idsFromKeys(keys: string[], prefix: string): string[] {
@@ -71,7 +72,10 @@ async function tick(): Promise<void> {
         await bounded(reconcilePhoneDrafts(companyId)).catch((e) => logStepError("reconcile", companyId, e));
       }
     } else {
-      const companies = idsFromKeys(allKeys(), SYNC_ON_PREFIX).filter((c) => isSyncOn(c));
+      // Companies phones can use: cloud sync on, or shared directly (no cloud folder).
+      const companies = [
+        ...new Set([...idsFromKeys(allKeys(), SYNC_ON_PREFIX), ...idsFromKeys(allKeys(), DIRECT_ON_PREFIX)]),
+      ].filter((c) => isPhoneSharingOn(c));
       // Vouchers sent straight from phones (no cloud folder) go into the same Post list.
       if (companies.length > 0) {
         const direct = await pcListVouchers().catch(() => null);
