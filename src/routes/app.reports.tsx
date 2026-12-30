@@ -13,6 +13,14 @@ export const Route = createFileRoute("/app/reports")({
 
 type Tab = { to: string; label: string; requires?: "gst" | "inventory" | "presumptive" };
 
+/** Not listed on the phone: Trial Balance and the GST reports other than GSTR-1 and GSTR-3B. */
+const PHONE_HIDDEN_REPORTS: ReadonlySet<string> = new Set([
+  "/app/reports/trial-balance",
+  "/app/reports/gstr2b",
+  "/app/reports/itc-item-wise",
+  "/app/reports/itc-party-wise",
+]);
+
 const ALL_TABS: readonly Tab[] = [
   { to: "/app/reports/day-book", label: "Day Book" },
   { to: "/app/reports/ledger", label: "Ledger" },
@@ -52,15 +60,15 @@ function ReportsLayout() {
   const inventoryEnabled = features.inventory;
   const presumptiveEnabled = features.presumptive;
 
+  const phone = usePhone();
   const TABS = useMemo(
     () =>
-      ALL_TABS.filter((t) => isUrlEnabled(t.to, features)),
-    // features is rebuilt each render; the three flags are its only inputs.
-    [gstRegistered, inventoryEnabled, presumptiveEnabled],
+      ALL_TABS.filter((t) => isUrlEnabled(t.to, features) && !(phone && PHONE_HIDDEN_REPORTS.has(t.to))),
+    // features is rebuilt each render; the three flags and the phone flag are its only inputs.
+    [gstRegistered, inventoryEnabled, presumptiveEnabled, phone],
   );
 
   // On desktop, /app/reports opens Day Book. On phones it shows the report list instead.
-  const phone = usePhone();
   useEffect(() => {
     if (!phone && location.pathname === "/app/reports") {
       navigate({ to: "/app/reports/day-book", replace: true });

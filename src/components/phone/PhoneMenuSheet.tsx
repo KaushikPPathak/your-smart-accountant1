@@ -27,7 +27,6 @@ export const PHONE_MENU: Array<{ title: string; items: Array<{ to: string; label
       { to: "/app/bank", label: "Bank" },
       { to: "/app/reports/day-book", label: "Day book" },
       { to: "/app/reports/ledger", label: "Ledger statement" },
-      { to: "/app/reports/trial-balance", label: "Trial balance" },
       { to: "/app/reports/profit-loss", label: "Profit & loss" },
       { to: "/app/reports/balance-sheet", label: "Balance sheet" },
       { to: "/app/reports/stock-summary", label: "Stock summary" },
@@ -37,11 +36,9 @@ export const PHONE_MENU: Array<{ title: string; items: Array<{ to: string; label
   {
     title: "GST",
     items: [
+      // On the phone only GSTR-1 and GSTR-3B are kept. Other GST reports stay on the PC.
       { to: "/app/reports/gstr1", label: "GSTR-1" },
       { to: "/app/reports/gstr3b", label: "GSTR-3B" },
-      { to: "/app/reports/gstr2b", label: "GSTR-2B" },
-      { to: "/app/reports/gst-sales-book", label: "GST sales book" },
-      { to: "/app/reports/gst-purchase-book", label: "GST purchase book" },
     ],
   },
   {

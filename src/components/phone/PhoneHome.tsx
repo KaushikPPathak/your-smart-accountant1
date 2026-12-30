@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useCompany } from "@/lib/company-context";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -55,10 +56,38 @@ function TileGrid({ tiles }: { tiles: Tile[] }) {
   );
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * The financial year a company's books are in, from its financial_year_start (YYYY-MM-DD).
+ * "2026-04-01" gives "FY 2026-27 · 1 Apr 2026 – 31 Mar 2027". Null when the date is not valid.
+ */
+export function financialYearLabel(start: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(start ?? "");
+  if (!m) return null;
+  const y = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const endYear = y + 1;
+  const startDay = `${day} ${MONTHS[month - 1]} ${y}`;
+  const endDay = `31 Mar ${endYear}`;
+  return `FY ${y}-${String(endYear % 100).padStart(2, "0")} · ${startDay} – ${endDay}`;
+}
+
 /** Phone-only home: big tap targets for transacting and opening reports. */
 export function PhoneHome() {
+  const { activeMembership } = useCompany();
+  const company = activeMembership?.companies;
+  const fy = financialYearLabel(company?.financial_year_start);
   return (
     <section className="space-y-5 sm:hidden" aria-label="Quick actions">
+      {company && (
+        <div className="rounded-2xl border border-border bg-card px-4 py-3 shadow-sm">
+          <div className="text-base font-semibold leading-tight">{company.name}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{fy ?? "Financial year not set"}</div>
+        </div>
+      )}
       <div>
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Record</h2>
         <TileGrid tiles={TRANSACT} />
