@@ -12,12 +12,6 @@ import {
   Landmark,
   type LucideIcon,
 } from "lucide-react";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarHeader,
-  useSidebar,
-} from "@/components/ui/sidebar";
 import { useCompany } from "@/lib/company-context";
 import { readLedgers } from "@/lib/offline/cache-read";
 import { cn } from "@/lib/utils";
@@ -86,8 +80,8 @@ function FooterLink({ to, icon: Icon, label, collapsed, active }: { to: string; 
 }
 
 export function AppSidebar() {
-  const { state } = useSidebar();
-  const collapsed = state === "collapsed";
+  // The panel is a fixed-width column beside the page; it does not collapse.
+  const collapsed = false;
   const location = useLocation();
   const { activeCompanyId, activeMembership } = useCompany();
   const [ledgers, setLedgers] = useState<LedgerRow[]>([]);
@@ -132,49 +126,32 @@ export function AppSidebar() {
   const isActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
 
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader className="border-b border-sidebar-border px-3 py-3">
-        {!collapsed ? (
-          <div className="flex flex-col">
-            <span className="truncate text-sm font-semibold text-sidebar-foreground">
-              {activeMembership?.companies?.name ?? "Company"}
-            </span>
-            <span className="text-[11px] text-sidebar-foreground/60">
-              {activeMembership?.companies?.financial_year_start
-                ? `FY ${String(activeMembership.companies.financial_year_start).slice(0, 4)}-${String(Number(String(activeMembership.companies.financial_year_start).slice(0, 4)) + 1).slice(2)}`
-                : "Financial year not set"}
-            </span>
-          </div>
-        ) : (
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-sm font-bold text-accent-foreground">
-            म
-          </div>
-        )}
-      </SidebarHeader>
+    <aside aria-label="Left panel" className="hidden w-[220px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
+      <div className="border-b border-sidebar-border px-3 py-3">
+        <span className="block truncate text-sm font-semibold">{activeMembership?.companies?.name ?? "Company"}</span>
+      </div>
 
-      <SidebarContent className="gap-0">
-        <div className="space-y-3 p-2">
-          <section aria-label="Vouchers" className={cn("grid gap-1.5", collapsed ? "grid-cols-1" : "grid-cols-2")}>
-            {CARDS.map((c) => (
-              <CardTile key={c.label} card={c} collapsed={collapsed} active={isActive(c.to)} />
+      <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
+        <section aria-label="Vouchers" className="grid grid-cols-2 gap-1.5">
+          {CARDS.map((c) => (
+            <CardTile key={c.label} card={c} collapsed={collapsed} active={isActive(c.to)} />
+          ))}
+        </section>
+
+        {ledgerCards.length > 0 && (
+          <section aria-label="Cash and bank" className="grid grid-cols-2 gap-1.5">
+            {ledgerCards.map((c) => (
+              <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} collapsed={collapsed} active={false} />
             ))}
           </section>
+        )}
+      </div>
 
-          {ledgerCards.length > 0 && (
-            <section aria-label="Cash and bank" className={cn("grid gap-1.5", collapsed ? "grid-cols-1" : "grid-cols-2")}>
-              {ledgerCards.map((c) => (
-                <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} collapsed={collapsed} active={false} />
-              ))}
-            </section>
-          )}
-        </div>
-
-        <div className="mt-auto space-y-0.5 border-t border-sidebar-border p-2">
-          <FooterLink to="/app/settings" icon={Settings} label="Company settings" collapsed={collapsed} active={isActive("/app/settings")} />
-          <FooterLink to="/app/settings/license" icon={ShieldCheck} label="License" collapsed={collapsed} active={isActive("/app/settings/license")} />
-        </div>
-      </SidebarContent>
-    </Sidebar>
+      <div className="space-y-0.5 border-t border-sidebar-border p-2">
+        <FooterLink to="/app/settings" icon={Settings} label="Company settings" collapsed={collapsed} active={isActive("/app/settings")} />
+        <FooterLink to="/app/settings/license" icon={ShieldCheck} label="License" collapsed={collapsed} active={isActive("/app/settings/license")} />
+      </div>
+    </aside>
   );
 }
 

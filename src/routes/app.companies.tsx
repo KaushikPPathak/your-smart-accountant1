@@ -2,6 +2,7 @@ import { toTitleCaseOnType } from "@/lib/text-case";
 import { createFileRoute, useNavigate, useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { shiftFinancialYear } from "@/lib/financial-year-change";
 import { Building2, Check, Plus, Pencil, Upload, LayoutGrid, List as ListIcon, CheckCircle2, Users, CloudDownload, FileUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { UserManagementDialog } from "@/components/UserManagementDialog";
 import { GstinPortalButton } from "@/components/GstinPortalButton";
@@ -522,55 +523,17 @@ function CompaniesPage() {
   const changeFinancialYear = async (companyId: string, direction: -1 | 1) => {
     const membership = memberships.find((m) => m.company_id === companyId);
     const currentStart = membership?.companies?.financial_year_start;
-
     if (!currentStart) {
       toast.error("Financial year information is not available");
       return;
     }
-
-    const currentYear = new Date(currentStart).getFullYear();
-    const newYear = currentYear + direction;
-    const newStart = `${newYear}-04-01`;
-
     try {
-      const { offlineDb } = await import("@/lib/offline/db");
-
-      // Local-only mode: the local company cache is authoritative.
-      // Update it first so refresh() cannot restore the old FY.
-      const existing = await offlineDb.cache_companies.get(companyId);
-
-      if (!existing) {
-        throw new Error("Local company record not found");
-      }
-
-      await offlineDb.cache_companies.put({
-        ...existing,
-        financial_year_start: newStart,
-        updated_at: new Date().toISOString(),
-      });
-
-      // In non-local mode, also mirror the change to Supabase.
-      if (!isLocalOnlyMode()) {
-        const { error } = await supabase
-          .from("companies")
-          .update({ financial_year_start: newStart })
-          .eq("id", companyId);
-
-        if (error) {
-          throw error;
-        }
-      }
-
-      // Reload the company list from the updated local cache.
+      const newYear = await shiftFinancialYear(companyId, currentStart, direction);
+      // Reload the company list so refresh() cannot restore the old FY.
       await refresh();
-
-      toast.success(
-        `Financial year changed to FY ${newYear}-${String(newYear + 1).slice(-2)}`
-      );
+      toast.success(`Financial year changed to FY ${newYear}-${String(newYear + 1).slice(-2)}`);
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to change financial year"
-      );
+      toast.error(err instanceof Error ? err.message : "Failed to change financial year");
     }
   };
 

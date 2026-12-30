@@ -60,6 +60,7 @@ import { useCurrency, CURRENCIES } from "@/lib/currency";
 import { useDateFormat, DATE_FORMATS, type DateFormatCode } from "@/lib/date-format";
 import { cn } from "@/lib/utils";
 import { CompanySwitcher } from "@/components/CompanySwitcher";
+import { FyStepper } from "@/components/FyStepper";
 import { Button } from "@/components/ui/button";
 
 import { BackupNowButton } from "@/components/BackupNowButton";
@@ -111,6 +112,7 @@ const FILE_GROUPS: NavGroup[] = [
     items: [
       { title: "Dashboard", url: "/app", icon: LayoutDashboard, i18nKey: "nav.dashboard" },
       { title: "Companies", url: "/app/companies", icon: Building2, i18nKey: "nav.companies" },
+      { title: "Company settings", url: "/app/settings", icon: Settings, i18nKey: "nav.companySettings" },
     ],
   },
 ];
@@ -856,6 +858,7 @@ export function TopMenuBar({ rightExtras, onLock, onBackupNow, backupBusy, backu
           </Button>
         )}
         <CompanySwitcher />
+        <FyStepper />
         <BackupNowButton />
         <RestoreNowButton />
       </div>

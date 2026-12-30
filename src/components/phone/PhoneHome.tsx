@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { financialYearLabel } from "@/lib/financial-year";
+import { FyStepper } from "@/components/FyStepper";
 import { useCompany } from "@/lib/company-context";
 import {
   ArrowDownToLine,
@@ -66,7 +67,10 @@ export function PhoneHome() {
     <section className="space-y-5 sm:hidden" aria-label="Quick actions">
       {company && (
         <div className="rounded-2xl border border-border bg-card px-4 py-3 shadow-sm">
-          <div className="text-base font-semibold leading-tight">{company.name}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 truncate text-base font-semibold leading-tight">{company.name}</div>
+            <FyStepper />
+          </div>
           <div className="mt-0.5 text-xs text-muted-foreground">{fy ?? "Financial year not set"}</div>
         </div>
       )}

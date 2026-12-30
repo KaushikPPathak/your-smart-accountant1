@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 import { TopMenuBar } from "@/components/TopMenuBar";
+import { AppSidebar } from "@/components/AppSidebar";
 import { PhoneBottomNav } from "@/components/phone/PhoneBottomNav";
 import { QuickActionsRibbon } from "@/components/QuickActionsRibbon";
 import { Button } from "@/components/ui/button";
@@ -352,9 +353,12 @@ function AppLayout() {
           <MastersProvider>
             <BalancesProvider>
               <FocusHintsProvider>
-                <main className="min-w-0 flex-1 overflow-x-hidden p-4 pb-24 md:p-6 md:pb-6">
-                  <Outlet />
-                </main>
+                <div className="flex min-h-0 flex-1">
+                  <AppSidebar />
+                  <main className="min-w-0 flex-1 overflow-x-hidden p-4 pb-24 md:p-6 md:pb-6">
+                    <Outlet />
+                  </main>
+                </div>
                 <PhoneBottomNav />
                 <StatusBar onOpenHelp={() => setHelpOpen(true)} onOpenTray={() => setTrayOpen(true)} />
                 <PendingSavesTray forceOpen={trayOpen} onClose={() => setTrayOpen(false)} />
