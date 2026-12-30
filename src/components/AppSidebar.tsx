@@ -1,411 +1,180 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  LayoutDashboard,
-  Users,
-  Package,
-  ReceiptText,
-  FileBarChart,
   Settings,
-  Building2,
-  Landmark,
-  Repeat,
-  FileCode2,
-  ChevronDown,
-  Briefcase,
   ShieldCheck,
-  ArrowLeftRight,
-  Printer,
-  Wrench,
-  BookOpen,
-  Calculator,
-  ScrollText,
-  FileSpreadsheet,
-  Receipt,
-  Banknote,
   TrendingUp,
   TrendingDown,
-  Layers,
-  ClipboardList,
-  Boxes,
-  CalendarClock,
-  Sparkles,
+  Undo2,
+  ArrowLeftRight,
+  Banknote,
+  Wallet,
+  Landmark,
   type LucideIcon,
 } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useCompany } from "@/lib/company-context";
-import { companyFeatures, isUrlEnabled } from "@/lib/company-features";
-import { CompanyFlyout } from "@/components/CompanyFlyout";
-import { useI18n } from "@/lib/i18n";
+import { readLedgers } from "@/lib/offline/cache-read";
+import { cn } from "@/lib/utils";
 
-interface NavItem {
-  title: string;
-  url: string;
-  icon: LucideIcon;
-  i18nKey?: string;
-}
-interface NavSubGroup {
-  label: string;
-  i18nKey?: string;
-  items: NavItem[];
-}
-interface NavSection {
+/** A small card in the left panel. Cards show a name only, never an amount. */
+interface PanelCard {
   label: string;
   icon: LucideIcon;
-  items: NavItem[];
-  subGroups?: NavSubGroup[];
-  requiresGst?: boolean;
-  i18nKey?: string;
+  to: string;
+  search?: Record<string, string>;
 }
 
-// Busy-style top-level menu structure
-const SECTIONS: NavSection[] = [
-  {
-    label: "Company",
-    i18nKey: "nav.section.company",
-    icon: Briefcase,
-    items: [
-      { title: "Dashboard", url: "/app", icon: LayoutDashboard, i18nKey: "nav.dashboard" },
-      { title: "Companies", url: "/app/companies", icon: Building2, i18nKey: "nav.companies" },
-      { title: "Company Settings", url: "/app/settings", icon: Settings, i18nKey: "nav.companySettings" },
-      { title: "License", url: "/app/settings/license", icon: Settings },
-    ],
-  },
-  {
-    label: "Administration",
-    i18nKey: "nav.section.administration",
-    icon: ShieldCheck,
-    items: [
-      { title: "Ledgers / Parties", url: "/app/ledgers", icon: Users, i18nKey: "nav.ledgers" },
-      { title: "BS Group Editor", url: "/app/account-groups", icon: Layers },
-      { title: "Items / Stock", url: "/app/items", icon: Package, i18nKey: "nav.items" },
-      { title: "Recurring Invoices", url: "/app/recurring", icon: Repeat, i18nKey: "nav.recurring" },
-    ],
-  },
-  {
-    label: "Transactions",
-    i18nKey: "nav.section.transactions",
-    icon: ArrowLeftRight,
-    items: [
-      { title: "All Vouchers", url: "/app/vouchers", icon: ReceiptText, i18nKey: "nav.allVouchers" },
-      { title: "New Sales", url: "/app/vouchers/new/sales", icon: TrendingUp, i18nKey: "nav.newSales" },
-      { title: "New Purchase", url: "/app/vouchers/new/purchase", icon: TrendingDown, i18nKey: "nav.newPurchase" },
-      { title: "Credit Note", url: "/app/vouchers/new/credit_note", icon: ReceiptText },
-      { title: "DebitNote", url: "/app/vouchers/new/debit_note", icon: ReceiptText },
-      { title: "Receipt", url: "/app/vouchers/new/receipt", icon: ArrowLeftRight, i18nKey: "nav.receipt" },
-      { title: "Payment", url: "/app/vouchers/new/payment", icon: Banknote, i18nKey: "nav.payment" },
-      { title: "Journal", url: "/app/vouchers/new/journal", icon: BookOpen, i18nKey: "nav.journal" },
-      { title: "Mfg & Process JV", url: "/app/vouchers/new/manufacturing", icon: Boxes },
-    ],
-  },
-  {
-    label: "Display / Print",
-    i18nKey: "nav.section.display",
-    icon: Printer,
-    items: [
-      { title: "Reports Hub", url: "/app/reports", icon: FileBarChart, i18nKey: "nav.reportsHub" },
-    ],
-    subGroups: [
-      {
-        label: "Core Financial Reports",
-        items: [
-          { title: "Day Book", url: "/app/reports/day-book", icon: CalendarClock, i18nKey: "nav.dayBook" },
-          { title: "Journal Book", url: "/app/reports/journal-book", icon: BookOpen },
-          { title: "Ledger Statement", url: "/app/reports/ledger", icon: ScrollText, i18nKey: "nav.ledgerStatement" },
-          { title: "Group Ledger (B/S & P&L)", url: "/app/reports/group-ledger", icon: Layers, i18nKey: "nav.groupLedger" },
-          { title: "Trial Balance", url: "/app/reports/trial-balance", icon: Calculator, i18nKey: "nav.trialBalance" },
-          { title: "Trading Account", url: "/app/reports/trading", icon: TrendingUp, i18nKey: "nav.tradingAccount" },
-          { title: "Profit & Loss", url: "/app/reports/profit-loss", icon: TrendingUp, i18nKey: "nav.profitLoss" },
-          { title: "Balance Sheet", url: "/app/reports/balance-sheet", icon: FileSpreadsheet, i18nKey: "nav.balanceSheet" },
-          { title: "Outstanding", url: "/app/reports/outstanding", icon: ClipboardList },
-          { title: "Cost Centre", url: "/app/reports/cost-centre", icon: Layers },
-        ],
-      },
-      {
-        label: "GST Reports",
-        items: [
-          { title: "GSTR-1 / 3B / 2B", url: "/app/reports/gstr1", icon: Receipt, i18nKey: "nav.gstReturns" },
-          { title: "GSTR-9 Annual Return", url: "/app/reports/gstr9", icon: FileSpreadsheet },
-          { title: "GSTR-1 Excel → JSON", url: "/app/tools/gstr1-json", icon: FileCode2 },
-          { title: "GST Sales Book", url: "/app/reports/gst-sales-book", icon: Receipt, i18nKey: "nav.gstSalesBook" },
-          { title: "GST Purchase Book", url: "/app/reports/gst-purchase-book", icon: Receipt, i18nKey: "nav.gstPurchaseBook" },
-          { title: "HSN wise Item Report", url: "/app/reports/hsn-summary", icon: Boxes },
-          { title: "Item wise Itc", url: "/app/reports/itc-item-wise", icon: Receipt },
-          { title: "Party Wice ITC", url: "/app/reports/itc-party-wise", icon: Receipt },
-        ],
-      },
-      {
-        label: "Audit Manager",
-        items: [
-          { title: "Tax Audit Assistant", url: "/app/reports/tax-audit", icon: ShieldCheck },
-        ],
-      },
-      {
-        label: "NCE Compliance",
-        items: [
-          { title: "Receipts & Payments", url: "/app/reports/receipts-payments", icon: BookOpen },
-          { title: "Presumptive Tax (44AD/44ADA)", url: "/app/reports/presumptive", icon: Calculator },
-          { title: "Activity Log", url: "/app/reports/activity-log", icon: ScrollText },
-        ],
-      },
-      {
-        label: "Inventory reports",
-        items: [
-          { title: "Stock Summary", url: "/app/reports/stock-summary", icon: Boxes, i18nKey: "nav.stockSummary" },
-        ],
-      },
-    ],
-  },
-  {
-    label: "Housekeeping",
-    i18nKey: "nav.section.housekeeping",
-    icon: Wrench,
-    items: [
-      { title: "Accounting Tools", url: "/app/housekeeping", icon: Wrench, i18nKey: "nav.accountingTools" },
-      { title: "Data Health", url: "/app/data-health", icon: ShieldCheck },
-      { title: "Bank Reconciliation", url: "/app/bank", icon: Landmark, i18nKey: "nav.bankRecon" },
-      { title: "BRS (Book vs Bank)", url: "/app/reports/brs", icon: Landmark, i18nKey: "nav.brs" },
-      { title: "E-Invoice / EWB", url: "/app/einvoice", icon: FileCode2, i18nKey: "nav.einvoice" },
-      { title: "AI Assistant", url: "/app/assistant", icon: Sparkles, i18nKey: "nav.aiAssistant" },
-    ],
-  },
+/** The fixed cards, in the order a day's work usually runs. */
+const CARDS: PanelCard[] = [
+  { label: "Sales", icon: TrendingUp, to: "/app/vouchers/new/sales" },
+  { label: "Purchase", icon: TrendingDown, to: "/app/vouchers/new/purchase" },
+  { label: "Sales return", icon: Undo2, to: "/app/vouchers/new/credit_note" },
+  { label: "Purchase return", icon: Undo2, to: "/app/vouchers/new/debit_note" },
+  { label: "Receipt", icon: ArrowLeftRight, to: "/app/vouchers/new/receipt" },
+  { label: "Payment", icon: Banknote, to: "/app/vouchers/new/payment" },
 ];
 
+interface LedgerRow {
+  id: string;
+  name: string;
+  type: string;
+  is_deleted?: boolean;
+}
 
+function CardTile({ card, collapsed, active }: { card: PanelCard; collapsed: boolean; active: boolean }) {
+  const Icon = card.icon;
+  return (
+    <Link
+      to={card.to}
+      search={card.search as never}
+      title={card.label}
+      aria-label={card.label}
+      className={cn(
+        "flex min-w-0 items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-2.5 py-2 text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
+        active && "border-sidebar-primary bg-sidebar-accent",
+        collapsed && "justify-center px-0",
+      )}
+    >
+      <Icon className="h-4 w-4 shrink-0 text-sidebar-foreground/70" aria-hidden="true" />
+      {!collapsed && <span className="truncate">{card.label}</span>}
+    </Link>
+  );
+}
+
+/** Bottom links: company settings and licence, always visible. */
+function FooterLink({ to, icon: Icon, label, collapsed, active }: { to: string; icon: LucideIcon; label: string; collapsed: boolean; active: boolean }) {
+  return (
+    <Link
+      to={to}
+      title={label}
+      className={cn(
+        "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground hover:bg-sidebar-accent",
+        active && "bg-sidebar-accent font-medium",
+        collapsed && "justify-center px-0",
+      )}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {!collapsed && <span>{label}</span>}
+    </Link>
+  );
+}
 
 export function AppSidebar() {
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
   const location = useLocation();
-  const { activeMembership } = useCompany();
-  const { t } = useI18n();
-  // Each company's own settings decide which menus appear.
-  const features = companyFeatures(activeMembership?.companies as never);
-  const featureKey = `${features.gst}|${features.inventory}|${features.presumptive}`;
+  const { activeCompanyId, activeMembership } = useCompany();
+  const [ledgers, setLedgers] = useState<LedgerRow[]>([]);
 
-  const tt = (item: { title: string; i18nKey?: string }) =>
-    item.i18nKey ? t(item.i18nKey) : item.title;
-
-  const filterItems = (items: NavItem[]) =>
-    items.filter(
-      (i) => isUrlEnabled(i.url, features),
-    );
-
-  const visibleSections = useMemo(
-    () =>
-      SECTIONS.map((s) => {
-        const items = filterItems(s.items);
-        const subGroups = s.subGroups
-          ?.map((g) => ({ ...g, items: filterItems(g.items) }))
-          .filter((g) => g.items.length > 0);
-        return { ...s, items, subGroups };
-      }).filter((s) => s.items.length > 0 || (s.subGroups && s.subGroups.length > 0)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [featureKey],
-  );
-
-  const isActive = (url: string) =>
-    url === "/app" ? location.pathname === "/app" : location.pathname === url;
-
-  const sectionHasActive = (section: NavSection) => {
-    const all = [...section.items, ...(section.subGroups?.flatMap((g) => g.items) ?? [])];
-    return all.some((i) =>
-      i.url === "/app" ? location.pathname === "/app" : location.pathname.startsWith(i.url),
-    );
-  };
-
-  const subGroupHasActive = (group: NavSubGroup) =>
-    group.items.some((i) => location.pathname.startsWith(i.url));
-
-  // Track which sections / sub-groups are open.
-  const [openMap, setOpenMap] = useState<Record<string, boolean>>(() => {
-    const o: Record<string, boolean> = {};
-    SECTIONS.forEach((s) => {
-      o[s.label] = sectionHasActive(s) || s.label === "Company";
-      s.subGroups?.forEach((g) => {
-        o[`${s.label}::${g.label}`] = subGroupHasActive(g);
-      });
-    });
-    return o;
-  });
-
+  // Cash and bank ledgers each get their own card, so this lists them from the local cache.
   useEffect(() => {
-    setOpenMap((current) => {
-      const next = { ...current };
-      let changed = false;
-
-      visibleSections.forEach((section) => {
-        if (section.label !== "Company" && sectionHasActive(section) && !next[section.label]) {
-          next[section.label] = true;
-          changed = true;
-        }
-        section.subGroups?.forEach((g) => {
-          const key = `${section.label}::${g.label}`;
-          if (subGroupHasActive(g) && !next[key]) {
-            next[key] = true;
-            changed = true;
-          }
-        });
+    if (!activeCompanyId) {
+      setLedgers([]);
+      return;
+    }
+    let cancelled = false;
+    readLedgers(activeCompanyId)
+      .then((rows) => {
+        if (!cancelled) setLedgers(rows as LedgerRow[]);
+      })
+      .catch(() => {
+        if (!cancelled) setLedgers([]);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCompanyId]);
 
-      return changed ? next : current;
-    });
-  }, [location.pathname, visibleSections]);
+  const cashLedgers = ledgers.filter((l) => !l.is_deleted && String(l.type || "").toLowerCase() === "cash");
+  const bankLedgers = ledgers.filter((l) => !l.is_deleted && String(l.type || "").toLowerCase() === "bank");
+
+  const ledgerCards: PanelCard[] = [
+    ...cashLedgers.map((l) => ({
+      label: l.name,
+      icon: Wallet,
+      to: "/app/reports/ledger",
+      search: { ledgerId: l.id },
+    })),
+    ...bankLedgers.map((l) => ({
+      label: l.name,
+      icon: Landmark,
+      to: "/app/reports/ledger",
+      search: { ledgerId: l.id },
+    })),
+  ];
+
+  const isActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="border-b border-sidebar-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-accent-foreground font-bold">
+      <SidebarHeader className="border-b border-sidebar-border px-3 py-3">
+        {!collapsed ? (
+          <div className="flex flex-col">
+            <span className="truncate text-sm font-semibold text-sidebar-foreground">
+              {activeMembership?.companies?.name ?? "Company"}
+            </span>
+            <span className="text-[11px] text-sidebar-foreground/60">
+              {activeMembership?.companies?.financial_year_start
+                ? `FY ${String(activeMembership.companies.financial_year_start).slice(0, 4)}-${String(Number(String(activeMembership.companies.financial_year_start).slice(0, 4)) + 1).slice(2)}`
+                : "Financial year not set"}
+            </span>
+          </div>
+        ) : (
+          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent text-sm font-bold text-accent-foreground">
             म
           </div>
-          {!collapsed && (
-            <div className="flex flex-col">
-              <span className="text-sm font-semibold text-sidebar-foreground">{t("header.brand")}</span>
-              <span className="text-[10px] uppercase tracking-wide text-sidebar-foreground/60">
-                {t("header.tagline")}
-              </span>
-            </div>
+        )}
+      </SidebarHeader>
+
+      <SidebarContent className="gap-0">
+        <div className="space-y-3 p-2">
+          <section aria-label="Vouchers" className={cn("grid gap-1.5", collapsed ? "grid-cols-1" : "grid-cols-2")}>
+            {CARDS.map((c) => (
+              <CardTile key={c.label} card={c} collapsed={collapsed} active={isActive(c.to)} />
+            ))}
+          </section>
+
+          {ledgerCards.length > 0 && (
+            <section aria-label="Cash and bank" className={cn("grid gap-1.5", collapsed ? "grid-cols-1" : "grid-cols-2")}>
+              {ledgerCards.map((c) => (
+                <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} collapsed={collapsed} active={false} />
+              ))}
+            </section>
           )}
         </div>
-      </SidebarHeader>
-      <SidebarContent>
-        {/* Mehtaji AI — front and centre */}
-        <div className="px-3 pt-3">
-          <Link
-            to="/app/assistant"
-            className="bg-gradient-ai ai-glow flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-white transition-transform hover:scale-[1.02] active:scale-[0.99]"
-          >
-            <Sparkles className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>{t("nav.aiAssistant")}</span>}
-          </Link>
+
+        <div className="mt-auto space-y-0.5 border-t border-sidebar-border p-2">
+          <FooterLink to="/app/settings" icon={Settings} label="Company settings" collapsed={collapsed} active={isActive("/app/settings")} />
+          <FooterLink to="/app/settings/license" icon={ShieldCheck} label="License" collapsed={collapsed} active={isActive("/app/settings/license")} />
         </div>
-        {visibleSections.map((section) => {
-          // When collapsed, render flat icon list (no collapsible groups)
-          if (collapsed) {
-            const flat = [
-              ...section.items,
-              ...(section.subGroups?.flatMap((g) => g.items) ?? []),
-            ];
-            return (
-              <SidebarGroup key={section.label}>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {flat.map((item) => (
-                      <SidebarMenuItem key={item.url}>
-                        <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={tt(item)}>
-                          <Link to={item.url}>
-                            <item.icon className="h-4 w-4" />
-                            <span>{tt(item)}</span>
-                          </Link>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </SidebarGroup>
-            );
-          }
-
-          // Special-cased Company section: hover-flyout with company picker.
-          if (section.label === "Company") {
-            return (
-              <SidebarGroup key={section.label}>
-                <SidebarGroupContent>
-                  <CompanyFlyout />
-                </SidebarGroupContent>
-              </SidebarGroup>
-            );
-          }
-
-          const open = openMap[section.label] ?? false;
-          return (
-            <Collapsible
-              key={section.label}
-              open={open}
-              onOpenChange={(v) => setOpenMap((m) => ({ ...m, [section.label]: v }))}
-            >
-              <SidebarGroup>
-                <SidebarGroupLabel asChild>
-                  <CollapsibleTrigger className="group/label flex w-full items-center justify-between rounded-md px-2 py-1 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
-                    <span className="flex items-center gap-2">
-                      <section.icon className="h-3.5 w-3.5" />
-                      {section.i18nKey ? t(section.i18nKey) : section.label}
-                    </span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-0" : "-rotate-90"}`}
-                    />
-                  </CollapsibleTrigger>
-                </SidebarGroupLabel>
-                <CollapsibleContent className="overflow-hidden">
-                  <SidebarGroupContent>
-                    <SidebarMenuSub>
-                      {section.items.map((item) => (
-                        <SidebarMenuSubItem key={item.url}>
-                          <SidebarMenuSubButton asChild isActive={isActive(item.url)}>
-                            <Link to={item.url}>
-                              <item.icon className="h-3.5 w-3.5" />
-                              <span>{tt(item)}</span>
-                            </Link>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      ))}
-                    </SidebarMenuSub>
-
-                    {section.subGroups?.map((group) => {
-                      const gKey = `${section.label}::${group.label}`;
-                      const gOpen = openMap[gKey] ?? false;
-                      return (
-                        <Collapsible
-                          key={gKey}
-                          open={gOpen}
-                          onOpenChange={(v) => setOpenMap((m) => ({ ...m, [gKey]: v }))}
-                        >
-                          <CollapsibleTrigger className="mt-1 flex w-full items-center justify-between rounded-md px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-sidebar-foreground/60 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground">
-                            <span>{group.i18nKey ? t(group.i18nKey) : group.label}</span>
-                            <ChevronDown
-                              className={`h-3 w-3 transition-transform ${gOpen ? "rotate-0" : "-rotate-90"}`}
-                            />
-                          </CollapsibleTrigger>
-                          <CollapsibleContent className="overflow-hidden">
-                            <SidebarMenuSub>
-                              {group.items.map((item) => (
-                                <SidebarMenuSubItem key={item.url}>
-                                  <SidebarMenuSubButton asChild isActive={isActive(item.url)}>
-                                    <Link to={item.url}>
-                                      <item.icon className="h-3.5 w-3.5" />
-                                      <span>{tt(item)}</span>
-                                    </Link>
-                                  </SidebarMenuSubButton>
-                                </SidebarMenuSubItem>
-                              ))}
-                            </SidebarMenuSub>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      );
-                    })}
-                  </SidebarGroupContent>
-                </CollapsibleContent>
-              </SidebarGroup>
-            </Collapsible>
-          );
-        })}
       </SidebarContent>
     </Sidebar>
   );
 }
+

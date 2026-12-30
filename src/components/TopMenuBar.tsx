@@ -23,6 +23,7 @@ import {
   ScrollText,
   FileSpreadsheet,
   Receipt,
+  Undo2,
   Banknote,
   TrendingUp,
   TrendingDown,
@@ -103,14 +104,13 @@ function labelWithAccessKey(label: string, key: string) {
   );
 }
 
-// Reorganised into Busy-style top menus: File / Masters / Transactions / Reports / Utilities / Print / Administration
+// Horizontal menu, in work order: File, Masters, Vouchers, Banking, Reports, GST, Tools, Help.
 const FILE_GROUPS: NavGroup[] = [
   {
     label: "Company",
     items: [
       { title: "Dashboard", url: "/app", icon: LayoutDashboard, i18nKey: "nav.dashboard" },
       { title: "Companies", url: "/app/companies", icon: Building2, i18nKey: "nav.companies" },
-      { title: "Settings", url: "/app/settings", icon: Settings, i18nKey: "nav.companySettings" },
     ],
   },
 ];
@@ -119,132 +119,171 @@ const MENUS: TopMenu[] = [
   {
     key: "masters",
     accessKey: "m",
-    label: "Mehtaji",
+    label: "Masters",
     icon: Layers,
     groups: [
       {
-        label: "Account & Inventory",
+        label: "Masters",
         items: [
           { title: "Ledgers / Parties", url: "/app/ledgers", icon: Users, i18nKey: "nav.ledgers" },
-          { title: "BS Group Editor", url: "/app/account-groups", icon: Layers },
           { title: "Items / Stock", url: "/app/items", icon: Package, i18nKey: "nav.items" },
-          { title: "Recurring Invoices", url: "/app/recurring", icon: Repeat, i18nKey: "nav.recurring" },
+          { title: "Account groups", url: "/app/account-groups", icon: Layers },
+          { title: "Recurring invoices", url: "/app/recurring", icon: Repeat, i18nKey: "nav.recurring" },
         ],
       },
     ],
   },
   {
-    key: "transactions",
-    accessKey: "t",
-    label: "Transactions",
+    key: "vouchers",
+    accessKey: "v",
+    label: "Vouchers",
     icon: ArrowLeftRight,
     groups: [
       {
         label: "Vouchers",
         items: [
-          { title: "All Vouchers", url: "/app/vouchers", icon: ReceiptText, i18nKey: "nav.allVouchers" },
-          { title: "New Sales", url: "/app/vouchers/new/sales", icon: TrendingUp, i18nKey: "nav.newSales" },
-          { title: "New Purchase", url: "/app/vouchers/new/purchase", icon: TrendingDown, i18nKey: "nav.newPurchase" },
-          { title: "Credit Note", url: "/app/vouchers/new/credit_note", icon: ReceiptText },
-          { title: "Debit Note", url: "/app/vouchers/new/debit_note", icon: ReceiptText },
+          { title: "All vouchers", url: "/app/vouchers", icon: ReceiptText, i18nKey: "nav.allVouchers" },
+          { title: "New sales", url: "/app/vouchers/new/sales", icon: TrendingUp, i18nKey: "nav.newSales" },
+          { title: "New purchase", url: "/app/vouchers/new/purchase", icon: TrendingDown, i18nKey: "nav.newPurchase" },
+          { title: "Sales return (credit note)", url: "/app/vouchers/new/credit_note", icon: Undo2 },
+          { title: "Purchase return (debit note)", url: "/app/vouchers/new/debit_note", icon: Undo2 },
           { title: "Receipt", url: "/app/vouchers/new/receipt", icon: ArrowLeftRight, i18nKey: "nav.receipt" },
           { title: "Payment", url: "/app/vouchers/new/payment", icon: Banknote, i18nKey: "nav.payment" },
           { title: "Journal", url: "/app/vouchers/new/journal", icon: BookOpen, i18nKey: "nav.journal" },
-          { title: "Mfg & Process JV", url: "/app/vouchers/new/manufacturing", icon: Boxes },
+          { title: "Mfg & process JV", url: "/app/vouchers/new/manufacturing", icon: Boxes },
+        ],
+      },
+    ],
+  },
+  {
+    key: "banking",
+    accessKey: "b",
+    label: "Banking",
+    icon: Landmark,
+    groups: [
+      {
+        label: "Banking",
+        items: [
+          { title: "Bank reconciliation", url: "/app/bank", icon: Landmark, i18nKey: "nav.bankRecon" },
+          { title: "BRS (book vs bank)", url: "/app/reports/brs", icon: Landmark, i18nKey: "nav.brs" },
+          { title: "Cash & bank book", url: "/app/reports/cash-bank", icon: Landmark },
         ],
       },
     ],
   },
   {
     key: "reports",
-    accessKey: "e",
-
+    accessKey: "r",
     label: "Reports",
     icon: FileBarChart,
     groups: [
       {
-        label: "Core Financial",
+        label: "Books",
         items: [
-          { title: "Day Book", url: "/app/reports/day-book", icon: CalendarClock, i18nKey: "nav.dayBook" },
-          { title: "Ledger Statement", url: "/app/reports/ledger", icon: ScrollText, i18nKey: "nav.ledgerStatement" },
-          { title: "Group Ledger", url: "/app/reports/group-ledger", icon: Layers, i18nKey: "nav.groupLedger" },
-          { title: "Cash & Bank Book", url: "/app/reports/cash-bank", icon: Landmark },
-          { title: "Journal Book", url: "/app/reports/journal-book", icon: ScrollText },
-          { title: "Trial Balance", url: "/app/reports/trial-balance", icon: Calculator, i18nKey: "nav.trialBalance" },
-
-          { title: "Trading Account", url: "/app/reports/trading", icon: TrendingUp, i18nKey: "nav.tradingAccount" },
-          { title: "Profit & Loss", url: "/app/reports/profit-loss", icon: TrendingUp, i18nKey: "nav.profitLoss" },
-          { title: "Balance Sheet", url: "/app/reports/balance-sheet", icon: FileSpreadsheet, i18nKey: "nav.balanceSheet" },
+          { title: "Day book", url: "/app/reports/day-book", icon: CalendarClock, i18nKey: "nav.dayBook" },
+          { title: "Ledger statement", url: "/app/reports/ledger", icon: ScrollText, i18nKey: "nav.ledgerStatement" },
+          { title: "Group ledger", url: "/app/reports/group-ledger", icon: Layers, i18nKey: "nav.groupLedger" },
+          { title: "Journal book", url: "/app/reports/journal-book", icon: ScrollText },
+        ],
+      },
+      {
+        label: "Statements",
+        items: [
+          { title: "Trial balance", url: "/app/reports/trial-balance", icon: Calculator, i18nKey: "nav.trialBalance" },
+          { title: "Trading account", url: "/app/reports/trading", icon: TrendingUp, i18nKey: "nav.tradingAccount" },
+          { title: "Profit & loss", url: "/app/reports/profit-loss", icon: TrendingUp, i18nKey: "nav.profitLoss" },
+          { title: "Balance sheet", url: "/app/reports/balance-sheet", icon: FileSpreadsheet, i18nKey: "nav.balanceSheet" },
           { title: "Outstanding", url: "/app/reports/outstanding", icon: ClipboardList },
-          { title: "Cost Centre", url: "/app/reports/cost-centre", icon: Layers },
+          { title: "Cost centre", url: "/app/reports/cost-centre", icon: Layers },
         ],
       },
       {
-        label: "GST Reports",
+        label: "Stock",
         items: [
-          { title: "GSTR-1 / 3B / 2B", url: "/app/reports/gstr1", icon: Receipt, i18nKey: "nav.gstReturns" },
-          { title: "GSTR-9 Annual Return", url: "/app/reports/gstr9", icon: FileSpreadsheet },
-          { title: "GST Sales Book", url: "/app/reports/gst-sales-book", icon: Receipt, i18nKey: "nav.gstSalesBook" },
-          { title: "GST Purchase Book", url: "/app/reports/gst-purchase-book", icon: Receipt, i18nKey: "nav.gstPurchaseBook" },
-          { title: "HSN Summary", url: "/app/reports/hsn-summary", icon: Boxes },
-          { title: "ITC — Item wise", url: "/app/reports/itc-item-wise", icon: Receipt },
-          { title: "ITC — Party wise", url: "/app/reports/itc-party-wise", icon: Receipt },
+          { title: "Stock summary", url: "/app/reports/stock-summary", icon: Boxes, i18nKey: "nav.stockSummary" },
         ],
       },
       {
-        label: "Inventory",
+        label: "Print & export",
         items: [
-          { title: "Stock Summary", url: "/app/reports/stock-summary", icon: Boxes, i18nKey: "nav.stockSummary" },
+          { title: "Reports hub", url: "/app/reports", icon: FileBarChart, i18nKey: "nav.reportsHub" },
         ],
       },
     ],
   },
   {
-    key: "utilities",
-    accessKey: "u",
-    label: "Utilities",
+    key: "gst",
+    accessKey: "g",
+    label: "GST",
+    icon: Receipt,
+    requiresGst: true,
+    groups: [
+      {
+        label: "Returns",
+        items: [
+          { title: "GSTR-1 / GSTR-3B", url: "/app/reports/gstr1", icon: Receipt, i18nKey: "nav.gstReturns" },
+          { title: "GSTR-9 annual return", url: "/app/reports/gstr9", icon: FileSpreadsheet },
+          { title: "GSTR-1 Excel → JSON", url: "/app/tools/gstr1-json", icon: FileCode2 },
+        ],
+      },
+      {
+        label: "Books & ITC",
+        items: [
+          { title: "GST sales book", url: "/app/reports/gst-sales-book", icon: Receipt, i18nKey: "nav.gstSalesBook" },
+          { title: "GST purchase book", url: "/app/reports/gst-purchase-book", icon: Receipt, i18nKey: "nav.gstPurchaseBook" },
+          { title: "GSTR-2B & ITC", url: "/app/reports/gstr2b", icon: Receipt },
+          { title: "ITC — item wise", url: "/app/reports/itc-item-wise", icon: Receipt },
+          { title: "ITC — party wise", url: "/app/reports/itc-party-wise", icon: Receipt },
+          { title: "HSN summary", url: "/app/reports/hsn-summary", icon: Boxes },
+        ],
+      },
+      {
+        label: "E-invoice",
+        items: [
+          { title: "E-invoice / EWB", url: "/app/einvoice", icon: FileCode2, i18nKey: "nav.einvoice" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "tools",
+    accessKey: "t",
+    label: "Tools",
     icon: Wrench,
     groups: [
       {
         label: "Housekeeping",
         items: [
-          { title: "Accounting Tools", url: "/app/housekeeping", icon: Wrench, i18nKey: "nav.accountingTools" },
-          { title: "Data Health", url: "/app/data-health", icon: ShieldCheck },
-          { title: "Bank Reconciliation", url: "/app/bank", icon: Landmark, i18nKey: "nav.bankRecon" },
-          { title: "BRS (Book vs Bank)", url: "/app/reports/brs", icon: Landmark, i18nKey: "nav.brs" },
-          { title: "GSTR-1 Excel → JSON", url: "/app/tools/gstr1-json", icon: FileCode2 },
-          { title: "AI Assistant", url: "/app/assistant", icon: Sparkles, i18nKey: "nav.aiAssistant" },
+          { title: "Accounting tools", url: "/app/housekeeping", icon: Wrench, i18nKey: "nav.accountingTools" },
+          { title: "Data health", url: "/app/data-health", icon: ShieldCheck },
+          { title: "Activity log", url: "/app/reports/activity-log", icon: ScrollText },
         ],
       },
-    ],
-  },
-  {
-    key: "print",
-    accessKey: "n",
-
-    label: "Print",
-    icon: Printer,
-    groups: [
       {
-        label: "Print & Export",
+        label: "Audit",
         items: [
-          { title: "Reports Hub", url: "/app/reports", icon: FileBarChart, i18nKey: "nav.reportsHub" },
+          { title: "Tax audit", url: "/app/reports/tax-audit", icon: ShieldCheck },
+          { title: "Presumptive tax (44AD / 44ADA)", url: "/app/reports/presumptive", icon: Calculator },
+        ],
+      },
+      {
+        label: "Assistant",
+        items: [
+          { title: "AI assistant", url: "/app/assistant", icon: Sparkles, i18nKey: "nav.aiAssistant" },
         ],
       },
     ],
   },
   {
-    key: "administration",
-    accessKey: "a",
-    label: "Administration",
+    key: "help",
+    accessKey: "h",
+    label: "Help",
     icon: ShieldCheck,
     groups: [
       {
-        label: "System",
+        label: "Licence",
         items: [
-          { title: "E-Invoice / EWB", url: "/app/einvoice", icon: FileCode2, i18nKey: "nav.einvoice" },
           { title: "License", url: "/app/settings/license", icon: ShieldCheck },
-          { title: "Tax Audit", url: "/app/reports/tax-audit", icon: ShieldCheck },
         ],
       },
     ],
@@ -651,7 +690,7 @@ export function TopMenuBar({ rightExtras, onLock, onBackupNow, backupBusy, backu
 
         {visible.map((m) => {
           const active = isMenuActive(m);
-          const isAdmin = m.key === "administration";
+          const isAdmin = m.key === "help";
           return (
             <MenubarMenu key={m.key} value={m.key}>
               <MenubarTrigger asChild>
