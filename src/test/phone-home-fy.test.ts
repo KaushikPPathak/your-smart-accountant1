@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { financialYearLabel } from "@/components/phone/PhoneHome";
+import { financialYearLabel } from "@/lib/financial-year";
 import { PHONE_MENU } from "@/components/phone/PhoneMenuSheet";
 
 describe("financialYearLabel", () => {

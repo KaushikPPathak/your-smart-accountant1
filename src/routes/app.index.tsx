@@ -27,6 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useCompany } from "@/lib/company-context";
+import { financialYearLabel } from "@/lib/financial-year";
 import { supabase } from "@/integrations/supabase/client";
 import { isLocalOnlyMode } from "@/lib/local-only-mode";
 import { readItems, readLedgers, readVouchers } from "@/lib/offline/cache-read";
@@ -316,6 +317,11 @@ function Dashboard() {
         <h1 className="text-2xl font-semibold tracking-tight">
           {activeMembership?.companies?.name ?? "Dashboard"}
         </h1>
+        {financialYearLabel(activeMembership?.companies?.financial_year_start) && (
+          <p className="text-sm font-medium text-muted-foreground">
+            {financialYearLabel(activeMembership?.companies?.financial_year_start)}
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
           Quick overview of your books for {new Date().toLocaleString("en-IN", { month: "long", year: "numeric" })}.
         </p>
