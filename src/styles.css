@@ -63,17 +63,17 @@
 /* Dorado workspace: brown canvas, darker cards and white screen lettering. */
 :root {
   --radius: 0.75rem;
-  --background: hsl(23 12% 38%); /* #6E5F56 Dorado canvas */
+  --background: #776659; /* Warm light canvas */
   --foreground: hsl(0 0% 100%);
-  --card: hsl(23 13% 32%); /* #5C4F47: darker than the canvas */
+  --card: #866F62; /* Warm light card */
   --card-foreground: var(--foreground);
-  --popover: hsl(22 13% 28%); /* #51453E */
+  --popover: #6F6056;
   --popover-foreground: var(--foreground);
   --primary: hsl(31 24% 39%); /* Darkened sandal for white button lettering */
   --primary-foreground: var(--foreground);
-  --secondary: hsl(22 13% 28%);
+  --secondary: #6F6056;
   --secondary-foreground: var(--foreground);
-  --muted: hsl(22 13% 28%);
+  --muted: #6F6056;
   --muted-foreground: hsl(33 36% 95%);
   --accent: hsl(31 24% 39%);
   --accent-foreground: var(--foreground);
@@ -83,8 +83,8 @@
   --success-foreground: oklch(0.99 0 0);
   --warning: oklch(0.85 0.1 85);
   --warning-foreground: var(--foreground);
-  --border: #8C7862; /* Dorado border */
-  --input: hsl(22 13% 28%);
+  --border: #A08E80; /* Warm light border */
+  --input: #6F6056;
   --ring: #A3876A;
   --chart-1: oklch(0.65 0.08 180);
   --chart-2: oklch(0.75 0.1 160);
@@ -146,14 +146,56 @@
   --restore-badge-highlight: oklch(0.9 0.06 300);
   --utility-badge-ink: oklch(0.99 0 0);
 
-  --sidebar: #4E423B; /* Dorado header-top */
+  --sidebar: #6A5B50;
   --sidebar-foreground: #F7F3EE;
   --sidebar-primary: #A3876A;
   --sidebar-primary-foreground: #F7F3EE;
-  --sidebar-accent: #5C4F47;
+  --sidebar-accent: #7E6D60;
   --sidebar-accent-foreground: #F7F3EE;
-  --sidebar-border: #8C7862;
+  --sidebar-border: #9C8878;
   --sidebar-ring: #A3876A;
+}
+
+/* Light-mode palettes chosen in Company settings. Dark mode is unaffected. */
+:root:not(.dark)[data-palette="brown"] {
+  --background: hsl(23 12% 38%);
+  --card: hsl(23 13% 32%);
+  --popover: hsl(22 13% 28%);
+  --secondary: hsl(22 13% 28%);
+  --muted: hsl(22 13% 28%);
+  --input: hsl(22 13% 28%);
+  --border: #8C7862;
+  --sidebar: #4E423B;
+  --sidebar-accent: #5C4F47;
+  --sidebar-border: #8C7862;
+}
+
+:root:not(.dark)[data-palette="clean"] {
+  --background: #F4F5F7;
+  --foreground: #1D1F24;
+  --card: #FFFFFF;
+  --card-foreground: #1D1F24;
+  --popover: #FFFFFF;
+  --popover-foreground: #1D1F24;
+  --primary: #2F5BD3;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EEF1F5;
+  --secondary-foreground: #1D1F24;
+  --muted: #EEF1F5;
+  --muted-foreground: #5F6672;
+  --accent: #E6ECFB;
+  --accent-foreground: #1D3E8F;
+  --input: #F1F3F6;
+  --border: #DDE1E7;
+  --ring: #2F5BD3;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #1D1F24;
+  --sidebar-primary: #2F5BD3;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #EEF1F5;
+  --sidebar-accent-foreground: #1D1F24;
+  --sidebar-border: #DDE1E7;
+  --sidebar-ring: #2F5BD3;
 }
 
 .dark {

@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useCompany } from "@/lib/company-context";
-import { useTheme } from "@/lib/theme-context";
+import { useTheme, PALETTES } from "@/lib/theme-context";
 import { useI18n } from "@/lib/i18n";
 import { getSetuStatus, saveSetuCredentials } from "@/utils/setu.functions";
 import { useNavigate } from "@tanstack/react-router";
@@ -97,7 +97,7 @@ function SettingsPage() {
   const [restoring, setRestoring] = useState(false);
   const [exportingAll, setExportingAll] = useState(false);
   const [wipeBeforeRestore, setWipeBeforeRestore] = useState(false);
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, palette, setPalette } = useTheme();
   const [settings, setSettings] = useState<Settings & { dismissed_notifications?: string[] }>({
     invoice_prefix: "INV",
     invoice_starting_number: 1,
@@ -388,6 +388,28 @@ function SettingsPage() {
       <DirectPairingCard />
       <ConnectAccountCard />
 
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Appearance</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">Colour theme for this device. Dark mode is set with the theme switch.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {PALETTES.map((pl) => (
+              <Button
+                key={pl.id}
+                type="button"
+                variant={palette === pl.id ? "default" : "outline"}
+                className="h-auto flex-col items-start gap-0.5 whitespace-normal py-3 text-left"
+                aria-pressed={palette === pl.id}
+                onClick={() => setPalette(pl.id)}
+              >
+                <span className="font-medium">{pl.label}</span>
+                <span className="text-xs font-normal opacity-80">{pl.hint}</span>
+              </Button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader><CardTitle className="text-base">Release channel</CardTitle></CardHeader>
