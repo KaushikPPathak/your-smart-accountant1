@@ -33,7 +33,7 @@ const CARDS: PanelCard[] = [
   { label: "Payment", icon: Banknote, to: "/app/vouchers/new/payment" },
   { label: "Credit note", icon: FileMinus, to: "/app/vouchers/new/credit_note" },
   { label: "Debit note", icon: FilePlus, to: "/app/vouchers/new/debit_note" },
-  { label: "Journal book", icon: BookOpen, to: "/app/reports/journal-book" },
+  { label: "Journal", icon: BookOpen, to: "/app/vouchers/new/journal" },
 ];
 
 /** A transaction card: gold icon tile, bold label, same size for every card. */
