@@ -1,5 +1,4 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
 import {
   Settings,
   ShieldCheck,
@@ -8,13 +7,9 @@ import {
   Undo2,
   ArrowLeftRight,
   Banknote,
-  Wallet,
-  Landmark,
   type LucideIcon,
 } from "lucide-react";
 import { useCompany } from "@/lib/company-context";
-import { Card, CardContent } from "@/components/ui/card";
-import { readLedgers } from "@/lib/offline/cache-read";
 import { cn } from "@/lib/utils";
 
 /** A small card in the left panel. Cards show a name only, never an amount. */
@@ -35,31 +30,27 @@ const CARDS: PanelCard[] = [
   { label: "Payment", icon: Banknote, to: "/app/vouchers/new/payment" },
 ];
 
-interface LedgerRow {
-  id: string;
-  name: string;
-  type: string;
-  is_deleted?: boolean;
-}
-
+/** A transaction card: gold icon tile, bold label, same size for every card. */
 function CardTile({ card, active }: { card: PanelCard; active: boolean }) {
   const Icon = card.icon;
   return (
     <Link
       to={card.to}
-      search={card.search as never}
       title={card.label}
       aria-label={card.label}
-      className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <Card className={cn("aspect-square transition-colors hover:border-primary", active && "border-primary")}>
-        <CardContent className="flex h-full flex-col justify-between p-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Icon className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <span className="line-clamp-2 text-sm font-medium leading-tight">{card.label}</span>
-        </CardContent>
-      </Card>
+      <div
+        className={cn(
+          "flex aspect-square flex-col justify-between rounded-2xl border border-border/80 bg-card p-3 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#F5B841] hover:shadow-md",
+          active && "border-[#F5B841] ring-2 ring-[#F5B841]/60",
+        )}
+      >
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5B841] text-[#3F342C] shadow-sm">
+          <Icon className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <span className="line-clamp-2 text-sm font-semibold leading-tight text-card-foreground">{card.label}</span>
+      </div>
     </Link>
   );
 }
@@ -86,45 +77,7 @@ export function AppSidebar() {
   // The panel is a fixed-width column beside the page; it does not collapse.
   const collapsed = false;
   const location = useLocation();
-  const { activeCompanyId, activeMembership } = useCompany();
-  const [ledgers, setLedgers] = useState<LedgerRow[]>([]);
-
-  // Cash and bank ledgers each get their own card, so this lists them from the local cache.
-  useEffect(() => {
-    if (!activeCompanyId) {
-      setLedgers([]);
-      return;
-    }
-    let cancelled = false;
-    readLedgers(activeCompanyId)
-      .then((rows) => {
-        if (!cancelled) setLedgers(rows as LedgerRow[]);
-      })
-      .catch(() => {
-        if (!cancelled) setLedgers([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeCompanyId]);
-
-  const cashLedgers = ledgers.filter((l) => !l.is_deleted && String(l.type || "").toLowerCase() === "cash");
-  const bankLedgers = ledgers.filter((l) => !l.is_deleted && String(l.type || "").toLowerCase() === "bank");
-
-  const ledgerCards: PanelCard[] = [
-    ...cashLedgers.map((l) => ({
-      label: l.name,
-      icon: Wallet,
-      to: "/app/reports/ledger",
-      search: { ledgerId: l.id },
-    })),
-    ...bankLedgers.map((l) => ({
-      label: l.name,
-      icon: Landmark,
-      to: "/app/reports/ledger",
-      search: { ledgerId: l.id },
-    })),
-  ];
+  const { activeMembership } = useCompany();
 
   const isActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
 
@@ -136,7 +89,7 @@ export function AppSidebar() {
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-3">
         <section aria-label="Vouchers" className="space-y-2">
-          <h2 className="px-1 text-xs font-medium text-muted-foreground">Vouchers</h2>
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-foreground/70">Transactions</h2>
           <div className="grid grid-cols-2 gap-2">
           {CARDS.map((c) => (
             <CardTile key={c.label} card={c} active={isActive(c.to)} />
@@ -144,16 +97,6 @@ export function AppSidebar() {
           </div>
         </section>
 
-        {ledgerCards.length > 0 && (
-          <section aria-label="Cash and bank" className="space-y-2">
-            <h2 className="px-1 text-xs font-medium text-muted-foreground">Cash and bank</h2>
-            <div className="grid grid-cols-2 gap-2">
-            {ledgerCards.map((c) => (
-              <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} active={false} />
-            ))}
-            </div>
-          </section>
-        )}
       </div>
 
       <div className="space-y-1 border-t border-border p-3">
