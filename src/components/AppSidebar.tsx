@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCompany } from "@/lib/company-context";
+import { Card, CardContent } from "@/components/ui/card";
 import { readLedgers } from "@/lib/offline/cache-read";
 import { cn } from "@/lib/utils";
 
@@ -41,7 +42,7 @@ interface LedgerRow {
   is_deleted?: boolean;
 }
 
-function CardTile({ card, collapsed, active }: { card: PanelCard; collapsed: boolean; active: boolean }) {
+function CardTile({ card, active }: { card: PanelCard; active: boolean }) {
   const Icon = card.icon;
   return (
     <Link
@@ -49,14 +50,16 @@ function CardTile({ card, collapsed, active }: { card: PanelCard; collapsed: boo
       search={card.search as never}
       title={card.label}
       aria-label={card.label}
-      className={cn(
-        "flex min-w-0 items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-2.5 py-2 text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
-        active && "border-sidebar-primary bg-sidebar-accent",
-        collapsed && "justify-center px-0",
-      )}
+      className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <Icon className="h-4 w-4 shrink-0 text-sidebar-foreground/70" aria-hidden="true" />
-      {!collapsed && <span className="truncate">{card.label}</span>}
+      <Card className={cn("aspect-square transition-colors hover:border-primary", active && "border-primary")}>
+        <CardContent className="flex h-full flex-col justify-between p-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Icon className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <span className="line-clamp-2 text-sm font-medium leading-tight">{card.label}</span>
+        </CardContent>
+      </Card>
     </Link>
   );
 }
@@ -68,8 +71,8 @@ function FooterLink({ to, icon: Icon, label, collapsed, active }: { to: string; 
       to={to}
       title={label}
       className={cn(
-        "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground hover:bg-sidebar-accent",
-        active && "bg-sidebar-accent font-medium",
+        "flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-foreground transition-colors hover:bg-accent",
+        active && "bg-accent font-medium",
         collapsed && "justify-center px-0",
       )}
     >
@@ -126,28 +129,34 @@ export function AppSidebar() {
   const isActive = (to: string) => location.pathname === to || location.pathname.startsWith(`${to}/`);
 
   return (
-    <aside aria-label="Left panel" className="hidden w-[220px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-      <div className="border-b border-sidebar-border px-3 py-3">
+    <aside aria-label="Left panel" className="hidden w-[232px] shrink-0 flex-col border-r border-border bg-background text-foreground md:flex">
+      <div className="border-b border-border px-4 py-4">
         <span className="block truncate text-sm font-semibold">{activeMembership?.companies?.name ?? "Company"}</span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
-        <section aria-label="Vouchers" className="grid grid-cols-2 gap-1.5">
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-3">
+        <section aria-label="Vouchers" className="space-y-2">
+          <h2 className="px-1 text-xs font-medium text-muted-foreground">Vouchers</h2>
+          <div className="grid grid-cols-2 gap-2">
           {CARDS.map((c) => (
-            <CardTile key={c.label} card={c} collapsed={collapsed} active={isActive(c.to)} />
+            <CardTile key={c.label} card={c} active={isActive(c.to)} />
           ))}
+          </div>
         </section>
 
         {ledgerCards.length > 0 && (
-          <section aria-label="Cash and bank" className="grid grid-cols-2 gap-1.5">
+          <section aria-label="Cash and bank" className="space-y-2">
+            <h2 className="px-1 text-xs font-medium text-muted-foreground">Cash and bank</h2>
+            <div className="grid grid-cols-2 gap-2">
             {ledgerCards.map((c) => (
-              <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} collapsed={collapsed} active={false} />
+              <CardTile key={`${c.to}-${c.search?.ledgerId}`} card={c} active={false} />
             ))}
+            </div>
           </section>
         )}
       </div>
 
-      <div className="space-y-0.5 border-t border-sidebar-border p-2">
+      <div className="space-y-1 border-t border-border p-3">
         <FooterLink to="/app/settings" icon={Settings} label="Company settings" collapsed={collapsed} active={isActive("/app/settings")} />
         <FooterLink to="/app/settings/license" icon={ShieldCheck} label="License" collapsed={collapsed} active={isActive("/app/settings/license")} />
       </div>
