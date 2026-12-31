@@ -7,6 +7,9 @@ import {
   Undo2,
   ArrowLeftRight,
   Banknote,
+  BookOpen,
+  FileMinus,
+  FilePlus,
   type LucideIcon,
 } from "lucide-react";
 import { useCompany } from "@/lib/company-context";
@@ -28,6 +31,9 @@ const CARDS: PanelCard[] = [
   { label: "Purchase return", icon: Undo2, to: "/app/vouchers/new/debit_note" },
   { label: "Receipt", icon: ArrowLeftRight, to: "/app/vouchers/new/receipt" },
   { label: "Payment", icon: Banknote, to: "/app/vouchers/new/payment" },
+  { label: "Credit note", icon: FileMinus, to: "/app/vouchers/new/credit_note" },
+  { label: "Debit note", icon: FilePlus, to: "/app/vouchers/new/debit_note" },
+  { label: "Journal book", icon: BookOpen, to: "/app/reports/journal-book" },
 ];
 
 /** A transaction card: gold icon tile, bold label, same size for every card. */

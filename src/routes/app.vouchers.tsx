@@ -256,12 +256,16 @@ function VouchersHub() {
           if (hiddenTypes.has(q.type)) return false;
           return true;
         }).map((q) => (
-          <Link key={q.type} to={q.to}>
-            <Card className="transition-colors hover:border-primary">
-              <CardContent className="flex flex-col items-start gap-2 p-4">
-                <q.icon className="h-5 w-5 text-primary" />
-                <div className="font-medium">{q.label}</div>
-                <Badge variant="secondary" className="text-[10px]">{q.hotkey}</Badge>
+          <Link key={q.type} to={q.to} className="block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Card className="h-full transition-all duration-150 hover:-translate-y-0.5 hover:border-[#F5B841] hover:shadow-md">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F5B841] text-[#3F342C] shadow-sm">
+                    <q.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <Badge variant="secondary" className="text-[10px]">{q.hotkey}</Badge>
+                </div>
+                <div className="text-base font-semibold">{q.label}</div>
               </CardContent>
             </Card>
           </Link>

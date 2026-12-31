@@ -6,7 +6,6 @@ import { Loader2 } from "lucide-react";
 import { TopMenuBar } from "@/components/TopMenuBar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { PhoneBottomNav } from "@/components/phone/PhoneBottomNav";
-import { QuickActionsRibbon } from "@/components/QuickActionsRibbon";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth-context";
@@ -342,7 +341,7 @@ function AppLayout() {
           backupLabel={lastSaveAt ? `Backup now (last: ${new Date(lastSaveAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : "Backup now"}
         />
         <div className="hidden items-center border-b border-border bg-background sm:flex">
-          <div className="flex-1 min-w-0"><QuickActionsRibbon /></div>
+          <div className="flex-1 min-w-0" />
           <div className="flex items-center gap-2 px-2 self-stretch border-l border-border"><InstallAppButton /></div>
         </div>
 
