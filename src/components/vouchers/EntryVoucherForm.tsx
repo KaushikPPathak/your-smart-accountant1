@@ -841,9 +841,9 @@ export function EntryVoucherForm({ voucherType }: { voucherType: EntryVoucherTyp
         <Card className="border-x-0 border-y shadow-none rounded-none bg-card text-card-foreground">
           <CardContent className="p-4">
             <div className="grid gap-6 md:grid-cols-[1fr_2fr_1fr_auto] md:items-start">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80">Date</Label>
-                <FyDatePicker value={date} onChange={setDate} autoFocus focusToken={savedTick} />
+                <FyDatePicker className="w-full" value={date} onChange={setDate} autoFocus focusToken={savedTick} />
               </div>
               {isSimple && (
                 <div className="space-y-1.5">

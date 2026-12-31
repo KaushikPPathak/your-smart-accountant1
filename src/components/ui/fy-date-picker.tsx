@@ -282,7 +282,7 @@ export function FyDatePicker({
             commitText((e.target as HTMLInputElement).value, { advance: true });
           }
         }}
-        className="h-9 pr-9"
+        className="h-9 w-full min-w-0 pr-9"
       />
 
       <Popover open={open} onOpenChange={setOpen}>
