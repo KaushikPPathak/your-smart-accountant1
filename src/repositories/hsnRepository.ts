@@ -11,6 +11,8 @@ export interface HsnRecord {
   sgst_rate: number;
   igst_rate: number;
   is_exempt: boolean;
+  /** True when the code comes from the wide catalog only: no verified rate, never auto-fills GST. */
+  catalog_only?: boolean;
 }
 
 interface RawHsnRow {

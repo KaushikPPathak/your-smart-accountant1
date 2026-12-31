@@ -128,6 +128,7 @@ export function QuickItemDialog({ open, onOpenChange, companyId, editId, onSaved
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        className="max-w-3xl"
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
             e.preventDefault();

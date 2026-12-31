@@ -286,7 +286,7 @@ function ItemsPage() {
                 <Plus className="mr-2 h-4 w-4" /> New item
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-2xl">
+            <DialogContent className="max-w-3xl">
               <DialogHeader>
                 <DialogTitle>{editing ? "Edit item" : "Create new item"}</DialogTitle>
               </DialogHeader>

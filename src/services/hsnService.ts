@@ -221,7 +221,7 @@ export function closestHeadingFor(code: string): HsnRecord | null {
   return null;
 }
 
-export async function suggestHsn(prefix: string, limit = 10): Promise<HsnRecord[]> {
+async function suggestCurated(prefix: string, limit = 10): Promise<HsnRecord[]> {
   const p = (prefix || "").trim();
   if (!p) return [];
 
@@ -257,6 +257,23 @@ export async function suggestHsn(prefix: string, limit = 10): Promise<HsnRecord[
     if (timer) clearTimeout(timer);
   }
   return mem;
+}
+
+/**
+ * Curated, verified codes first; then the wide catalog fills the rest of the
+ * list (codes and descriptions only, no rates).
+ */
+export async function suggestHsn(prefix: string, limit = 10): Promise<HsnRecord[]> {
+  const curated = await suggestCurated(prefix, limit);
+  if (curated.length >= limit) return curated;
+  try {
+    const { catalogSearch } = await import("@/lib/hsn/catalog-search");
+    const exclude = new Set(curated.map((r) => r.hsn_code.replace(/_PP$/i, "")));
+    const more = await catalogSearch(prefix, limit - curated.length, exclude);
+    return [...curated, ...more];
+  } catch {
+    return curated;
+  }
 }
 
 export async function saveHsn(rec: HsnRecord): Promise<{ ok: boolean; error?: string }> {

@@ -46,7 +46,7 @@ export function HsnCodeAutocomplete({
     let cancelled = false;
     const t = window.setTimeout(async () => {
       try {
-        const rows = await suggestHsn(q, 15);
+        const rows = await suggestHsn(q, 40);
         if (cancelled) return;
         setSuggestions(rows);
         setNotFound(rows.length === 0 && typed.length >= 4);
@@ -76,7 +76,8 @@ export function HsnCodeAutocomplete({
     // pre-packaged & labelled rows that share a base HSN with the loose form.
     const cleanCode = rec.hsn_code.replace(/_PP$/i, "");
     onChange(cleanCode);
-    onResolved?.({ ...rec, hsn_code: cleanCode });
+    // Catalog-only codes carry no verified rate, so they never fill the GST rate.
+    if (!rec.catalog_only) onResolved?.({ ...rec, hsn_code: cleanCode });
     setOpen(false);
   };
 
@@ -90,31 +91,49 @@ export function HsnCodeAutocomplete({
         maxLength={40}
         placeholder={placeholder}
         autoComplete="off"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && open && suggestions.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            pick(suggestions[0]);
+          }
+        }}
       />
       {open && suggestions.length > 0 && (
         <div
-          className={`${phone ? "mt-1" : "absolute z-50 left-0 right-0 mt-1"} max-h-60 overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-lg`}
+          className={`${phone ? "mt-1" : "absolute z-50 left-0 mt-1 w-[min(640px,92vw)]"} overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl`}
         >
-          {suggestions.map((rec) => {
-            const rate = rec.is_exempt ? 0 : (rec.igst_rate || rec.cgst_rate + rec.sgst_rate);
-            return (
-              <button
-                key={rec.hsn_code}
-                type="button"
-                // pointerdown covers touch (Android) and mouse; preventDefault keeps focus in the field.
-                onPointerDown={(e) => { e.preventDefault(); pick(rec); }}
-                className={`w-full text-left px-3 text-xs hover:bg-accent hover:text-accent-foreground border-b last:border-0 flex flex-col justify-center gap-0.5 ${phone ? "min-h-12 py-2.5" : "p-2"}`}
-              >
-                <div className="flex justify-between font-mono font-semibold">
-                  <span>{rec.hsn_code.replace(/_PP$/i, "")}</span>
-                  <span className="text-muted-foreground text-[10px]">
-                    {rate === 0 ? taxFreeLabel(rec.hsn_code) : `GST ${rate}%`}
-                  </span>
-                </div>
-                <span className="text-muted-foreground truncate">{rec.description}</span>
-              </button>
-            );
-          })}
+          <div className="flex items-center justify-between border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+            <span>{suggestions.length >= 40 ? "First 40 matches. Type more to narrow." : `${suggestions.length} matches`}</span>
+            <span>Click to choose · Enter picks the first</span>
+          </div>
+          <div className={`${phone ? "" : "max-h-[360px]"} overflow-y-auto`}>
+            {suggestions.map((rec) => {
+              const rate = rec.is_exempt ? 0 : (rec.igst_rate || rec.cgst_rate + rec.sgst_rate);
+              const rateLabel = rec.catalog_only
+                ? "Rate not confirmed"
+                : rate === 0
+                  ? taxFreeLabel(rec.hsn_code)
+                  : `GST ${rate}%`;
+              return (
+                <button
+                  key={rec.hsn_code}
+                  type="button"
+                  // pointerdown covers touch (Android) and mouse; preventDefault keeps focus in the field.
+                  onPointerDown={(e) => { e.preventDefault(); pick(rec); }}
+                  className={`w-full text-left px-3 hover:bg-accent hover:text-accent-foreground border-b last:border-0 flex flex-col gap-1 ${phone ? "min-h-12 py-2.5" : "py-2.5"}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="font-mono text-sm font-semibold">{rec.hsn_code.replace(/_PP$/i, "")}</span>
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${rec.catalog_only ? "bg-warning/20 text-warning-foreground" : "bg-muted text-muted-foreground"}`}>
+                      {rateLabel}
+                    </span>
+                  </div>
+                  <span className="whitespace-normal break-words text-sm leading-snug text-muted-foreground">{rec.description}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
       {notFound && !open && (() => {
