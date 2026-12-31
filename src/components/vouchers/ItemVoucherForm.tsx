@@ -246,16 +246,8 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
   const { lock, locked } = usePeriodLock(date);
   const showLineDescription = false;
   const showGstColumn = false;
-  const [showHsnColumn, setShowHsnColumn] = useState<boolean>(() => {
-    try { return localStorage.getItem("voucher.showHsnColumn") === "1"; } catch { return false; }
-  });
-  const toggleHsnColumn = useCallback(() => {
-    setShowHsnColumn((v) => {
-      const next = !v;
-      try { localStorage.setItem("voucher.showHsnColumn", next ? "1" : "0"); } catch { /* ignore */ }
-      return next;
-    });
-  }, []);
+  // HSN column is hidden on entry screens; the code still comes from the item master.
+  const showHsnColumn = false;
   const hsnDescriptionFor = useCallback((code: string) => {
     const hit = HSN_MASTER_DATASET.find((s) => s.code === code)
       ?? HSN_MASTER_DATASET.find((s) => s.code.startsWith(code) || code.startsWith(s.code));
@@ -1530,16 +1522,6 @@ export function ItemVoucherForm({ voucherType }: { voucherType: VoucherType }) {
           <CardContent className="p-0">
             <div className="flex items-center justify-between border-b bg-muted/30 px-3 py-1">
               <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70">Particulars</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={toggleHsnColumn}
-                title="Toggle HSN/SAC column (display only)"
-              >
-                {showHsnColumn ? "Hide HSN" : "Show HSN"}
-              </Button>
             </div>
             <Table className="item-table">
               <TableHeader>

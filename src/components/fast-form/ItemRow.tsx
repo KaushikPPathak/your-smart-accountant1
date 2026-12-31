@@ -186,16 +186,14 @@ function ItemRowImpl({
             onCreate={() => onAddItemDlg(idx)}
             createLabel="New item"
           />
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon"
-            className="h-12 w-12 sm:h-9 sm:w-9 shrink-0"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground hover:bg-muted hover:underline"
             title="New item (F4)"
             onClick={() => onAddItemDlg(idx)}
           >
-            <PackagePlus className="h-4 w-4" />
-          </Button>
+            <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" /> New
+          </button>
           {/* Edit item removed from row — edit is available from Sales Register / Ledger / Items list */}
 
         </div>

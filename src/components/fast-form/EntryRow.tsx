@@ -92,9 +92,14 @@ function EntryRowImpl(props: Props) {
             onCreate={() => onAddLedger(idx)}
             createLabel="New ledger"
           />
-          <Button type="button" variant="ghost" size="icon" className="h-12 w-12 sm:h-9 sm:w-9 shrink-0" title="New ledger (F3)" onClick={() => onAddLedger(idx)}>
-            <UserPlus className="h-4 w-4" />
-          </Button>
+          <button
+            type="button"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground hover:bg-muted hover:underline"
+            title="New ledger (F3)"
+            onClick={() => onAddLedger(idx)}
+          >
+            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" /> New
+          </button>
           {row.ledger_id && (
             <Button type="button" variant="ghost" size="icon" className="h-12 w-12 sm:h-9 sm:w-9 shrink-0" title="Edit ledger (Shift+F3)" onClick={() => onEditLedger(idx, row.ledger_id)}>
               <Pencil className="h-4 w-4" />
